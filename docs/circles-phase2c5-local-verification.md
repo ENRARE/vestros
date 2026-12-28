@@ -8,7 +8,7 @@ Date: 2026-12-28
 - Browser: installed Google Chrome, launched through `playwright.config.ts`
 - App: local Vite server at `http://127.0.0.1:5173`
 - Command: `bun run test:circles:browser`
-- Result: 7 passed, 0 failed
+- Result: 8 passed, 0 failed
 - Wallets: controlled disposable EIP-1193 fixtures; not production wallet-provider testing
 
 Covered browser scenarios include draft review, disabled creation, local draft refresh persistence, activity-tab synchronization, exact-wallet acceptance, forwarded-token rejection, stale agreement blocking, and absence of financial controls.

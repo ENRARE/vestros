@@ -2,7 +2,7 @@
 
 ## Runtime status
 
-Phase 2C.5 configured `@playwright/test` 1.66.1 in the isolated integration worktree and launches the installed system Chrome through `playwright.config.ts`. The seven-test suite was executed against a local Vite server and passed 7/7.
+Phase 2C.5 configured `@playwright/test` 1.66.1 in the isolated integration worktree and launches the installed system Chrome through `playwright.config.ts`. The eight-test suite was executed against a local Vite server and passed 8/8.
 
 Run it with:
 
@@ -20,6 +20,7 @@ The spec uses mocked read-only Circle API responses and a controlled EIP-1193 wa
 - Exact-wallet invitation acceptance succeeds only for the intended controlled wallet.
 - A forwarded invitation returns a visible wallet-binding error and does not record acceptance.
 - Stale agreement acceptance is shown as a preflight blocker.
+- The creation form remains usable at a 375px mobile viewport with no browser console/page errors.
 
 ## Manual/live browser checklist
 

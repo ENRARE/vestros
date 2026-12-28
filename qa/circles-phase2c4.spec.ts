@@ -108,6 +108,19 @@ test.describe('Circles Phase 2C.4 read-only browser QA', () => {
     await expect(page.getByLabel('Circle name')).toHaveValue('Refresh-safe Circle')
   })
 
+  test('keeps the creation form usable on a mobile viewport without browser errors', async ({ page }) => {
+    const browserErrors: string[] = []
+    page.on('pageerror', (error) => browserErrors.push(error.message))
+    page.on('console', (message) => { if (message.type() === 'error') browserErrors.push(message.text()) })
+    await page.setViewportSize({ width: 375, height: 812 })
+    await mockCircleApi(page)
+    await page.goto('/circles/new')
+    await expect(page.getByRole('heading', { name: 'Create a circle' })).toBeVisible()
+    await expect(page.getByLabel('Circle name')).toBeVisible()
+    await expect(page.getByRole('button', { name: 'Continue' })).toBeVisible()
+    expect(browserErrors).toEqual([])
+  })
+
   test('accepts an exact-wallet invitation with a controlled wallet mock', async ({ page }) => {
     await mockInvitationApi(page, wallets[1], 'accepted')
     await page.goto('/circles/invite/qa-token')
