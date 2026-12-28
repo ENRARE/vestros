@@ -46,6 +46,7 @@ export function CirclePhase2C1Panels({
   policyAddress,
   round,
   recoveryGracePeriod,
+  recoveryEpoch,
   policy,
 }: {
   vault: Address
@@ -53,6 +54,7 @@ export function CirclePhase2C1Panels({
   policyAddress?: Address
   round?: CircleRoundSnapshot
   recoveryGracePeriod?: bigint
+  recoveryEpoch?: bigint
   policy: CirclePolicySnapshot
 }) {
   const [activity, setActivity] = useState<CircleActivityRecord[]>([])
@@ -186,7 +188,10 @@ export function CirclePhase2C1Panels({
           </div>
           <p className="text-sm mt-4" style={{ color: 'var(--ink-2)' }}>{projection.recovery.message}</p>
           <div className="mt-4 space-y-2 text-xs" style={{ color: 'var(--ink-2)' }}>
-            <p>Member refund entitlement: {projection.refunds.memberRefundable == null ? 'Unavailable' : `${fmtUsdc(projection.refunds.memberRefundable)} USDC`}</p>
+            <p>Member contributed: {round?.memberContributed == null ? 'Unavailable' : `${fmtUsdc(round.memberContributed)} USDC`}</p>
+            <p>Member refunded: {round?.memberRefunded == null ? 'Unavailable' : `${fmtUsdc(round.memberRefunded)} USDC`}</p>
+            <p>Unclaimed member refund: {projection.refunds.memberRefundable == null ? 'Unavailable' : `${fmtUsdc(projection.refunds.memberRefundable)} USDC`}</p>
+            <p>Recovery epoch: {recoveryEpoch == null ? 'Unavailable' : recoveryEpoch.toString()}</p>
             <p>Indexed refund records: {projection.refunds.refundEvents.toString()}</p>
           </div>
           <ReadOnlyNote>{projection.refunds.message} Recovery and refund transactions remain disabled in this workspace.</ReadOnlyNote>
