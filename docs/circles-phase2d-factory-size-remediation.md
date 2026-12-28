@@ -19,9 +19,9 @@ The size is structural: `CircleFactory.createCircle` embeds `CircleVault` creati
 | Frozen compiler settings (`solc 0.8.28`, Paris, optimizer 200) | 46,270 B | 46,460 B | Fails EIP-170 |
 | Optimizer runs 1 | 46,090 B | 46,280 B | Fails EIP-170 |
 | `via-ir`, optimizer 200 | 40,731 B | 40,895 B | Fails EIP-170 |
-| `CircleFactoryV2Experimental` | 5,921 B | 48,075 B | Passes runtime and initcode limits |
+| `CircleFactoryV2Experimental` | 5,941 B | 48,095 B | Passes runtime and initcode limits |
 
-The experimental factory has only 1,077 bytes of initcode headroom under the 49,152-byte limit. Compiler metadata, compiler-version changes, constructor changes, or larger future payloads could consume that margin.
+The experimental factory has only 1,057 bytes of initcode headroom under the 49,152-byte limit. Compiler metadata, compiler-version changes, constructor changes, or larger future payloads could consume that margin.
 
 ## Prototype architecture
 
@@ -47,9 +47,12 @@ The registry mappings and `CircleCreated` event retain the frozen ABI shape, so 
 
 ## Verification
 
-- `forge test --match-path 'contracts/test/Circle*.t.sol'`: `66 passed, 0 failed`, including three 128,000-call invariants.
-- `forge test --match-path contracts/test/CircleFactoryV2Experimental.t.sol -vvv`: `3 passed, 0 failed`.
+- `forge test --match-path 'contracts/test/Circle*.t.sol'`: `72 passed, 0 failed`, including three 128,000-call invariants.
+- `forge test --match-path contracts/test/CircleFactoryV2Experimental.t.sol -vvv`: `9 passed, 0 failed`.
+- After hardening, the focused V2 adversarial suite: `9 passed, 0 failed`, including two 256-run fuzz tests covering arbitrary single-byte prefix mutations and noncurrent circle IDs, plus truncation, appended bytes, prefix/metadata mutation, constructor substitution, wrong USDC, constructor failure atomicity, replayed IDs, creator checks, and configuration gates.
 - Normal-limit prototype Anvil E2E: exit `0`; five members, activation, five contributions, 3-of-5 payout, indexer ingestion/restart, checkpointing, reorg replacement, and local activity API all passed.
+- The latest E2E measured factory deployment gas `1,999,000`, circle creation gas `8,952,906`, payout gas `141,330`, pause governance proposal/execution gas `186,226`/`102,066`, and unpause proposal/execution gas `189,054`/`102,212`.
+- Measured normal-limit calldata/bytecode: factory creation `48,095` B, factory runtime `5,941` B, vault initcode with five-member constructor arguments `43,006` B, vault runtime `13,155` B, policy creation `22,695` B, policy runtime `21,150` B, and `createCircle` calldata `44,164` B.
 - Frozen factory normal-limit control: exit `1` at `CircleCreated` assertion; Anvil logged `CreateContractSizeLimit` for the nested vault deployment.
 - Circle frontend/backend tests: `77 passed, 0 failed`.
 - Backend regression tests: `24 passed, 0 failed`.
@@ -58,6 +61,8 @@ The registry mappings and `CircleCreated` event retain the frozen ABI shape, so 
 - Non-type-aware Oxlint: server has the existing unused `address` warning in `server/circleIndexer.test.ts`; the disposable E2E harness has the same pre-existing `@ts-nocheck`/`any` diagnostics as `scripts/circles-anvil-e2e.ts` and is not production application code.
 - Audit baseline verification: `AUDIT BASELINE PASS`.
 - Git whitespace check: pass.
+
+The official Arc binaries were checked but were unavailable in this environment: `arc-forge`, `arc-anvil`, and `arc-cast` were not found. No Arc-runtime compatibility claim is made. The normal Anvil result is a standard-EVM result only; Arc Foundry validation remains a promotion blocker.
 
 ## Arc constraints and unresolved items
 
@@ -71,7 +76,17 @@ The reviewed public Arc documentation did not establish a Circle-specific overri
 - The artifact hash, compiler settings, and creation-code transport must be release-pinned and included in deployment evidence. A frontend-generated artifact must never be treated as trusted solely because it matches a local file.
 - The indexer read ABI can remain compatible for `CircleCreated`, `isCircle`, and vault provenance reads, but its configured factory address must be the new factory address.
 - Deployment scripts and audit manifests must be additive and separate from the frozen baseline. The prototype deployment script remains deliberately absent.
+- `docs/circles-phase2d-v2-release-manifest.json` pins the experimental compiler, optimizer, EVM, source commit, creation/runtime hashes, deterministic bytecode-pair hashes, constructor encoding, chain IDs, limits, and audit boundary.
 - Public financial writes remain disabled; all successful lifecycle activity in this document used disposable local Anvil funds.
+
+Required integration work before any activation review:
+
+1. Add a versioned factory ABI/artifact adapter that builds the exact initcode from the manifest, verifies the local artifact hash, and refuses an unpinned artifact.
+2. Update the Circle creation wizard and transaction journal to call `createCircle(config, initCode)` only behind an explicit experimental configuration gate; retain the frozen one-argument adapter for existing deployments.
+3. Keep backend preflight and registry checks authoritative by reading the configured factory, `isCircle`, `CircleVault.factory`, canonical USDC, policy, and policy-to-vault binding from chain.
+4. Point the indexer at the new factory address only through a chain-specific release configuration; its event ABI can reuse `CircleCreated`, but the release manifest must be recorded with the source checkpoint.
+5. Add a separate deployment script that verifies chain ID, manifest hashes, Arc Foundry results, and financial-disabled flags before broadcasting; this is intentionally not present in the prototype.
+6. Extend security documentation and audit scope to cover the new factory, artifact transport, compiler pin, calldata construction, and release manifest. The original Circle audit remains unchanged.
 
 ## Recommendation
 

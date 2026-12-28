@@ -2,6 +2,7 @@
 pragma solidity 0.8.28;
 
 import {Test} from "forge-std/Test.sol";
+import {Vm} from "forge-std/Vm.sol";
 import {ICircleApprovalPolicy} from "../ICircleApprovalPolicy.sol";
 import {ICircleVault} from "../ICircleVault.sol";
 import {CircleFactoryV2Experimental} from "../CircleFactoryV2Experimental.sol";
@@ -83,6 +84,91 @@ contract CircleFactoryV2ExperimentalTest is Test {
         vm.prank(admin);
         vm.expectRevert(CircleFactoryV2Experimental.InvalidInitCode.selector);
         factory.createCircle(config, _initCode(config, 1));
+    }
+
+    function test_RejectsTruncationAppendAndMetadataOrCompilerMutation() public {
+        bytes memory initCode = _initCode(config, 0);
+
+        bytes memory truncated = new bytes(initCode.length - 1);
+        for (uint256 i; i < truncated.length; ++i) truncated[i] = initCode[i];
+        vm.prank(admin);
+        vm.expectRevert(CircleFactoryV2Experimental.InvalidInitCode.selector);
+        factory.createCircle(config, truncated);
+
+        vm.prank(admin);
+        vm.expectRevert(CircleFactoryV2Experimental.InvalidInitCode.selector);
+        factory.createCircle(config, bytes.concat(initCode, hex"00"));
+
+        bytes memory mutated = bytes.concat(initCode);
+        mutated[0] = bytes1(uint8(mutated[0]) ^ 1);
+        vm.prank(admin);
+        vm.expectRevert(CircleFactoryV2Experimental.InvalidInitCode.selector);
+        factory.createCircle(config, mutated);
+    }
+
+    function test_RejectsArgumentSubstitutionAndWrongCanonicalUsdc() public {
+        ICircleVault.CircleConfig memory changed = config;
+        changed.roundRecipients[0] = bob;
+        vm.prank(admin);
+        vm.expectRevert(CircleFactoryV2Experimental.InvalidInitCode.selector);
+        factory.createCircle(config, _initCode(changed, 0));
+
+        bytes memory wrongUsdcInitCode = abi.encodePacked(
+            type(CircleVault).creationCode,
+            abi.encode(address(0xBEEF), 0, config)
+        );
+        vm.prank(admin);
+        vm.expectRevert(CircleFactoryV2Experimental.InvalidInitCode.selector);
+        factory.createCircle(config, wrongUsdcInitCode);
+    }
+
+    function test_FailedConstructorIsAtomicAndDoesNotRegisterOrLeak() public {
+        ICircleVault.CircleConfig memory invalidTerms = config;
+        invalidTerms.termsHash = bytes32(uint256(1));
+        vm.recordLogs();
+        vm.prank(admin);
+        vm.expectRevert(CircleFactoryV2Experimental.DeploymentFailed.selector);
+        factory.createCircle(invalidTerms, _initCode(invalidTerms, 0));
+
+        Vm.Log[] memory logs = vm.getRecordedLogs();
+        assertEq(logs.length, 0);
+        assertEq(factory.circleCount(), 0);
+        assertEq(factory.circleAt(0), address(0));
+        assertEq(factory.circleOf(admin, 0), address(0));
+    }
+
+    function test_ReplayedInitCodeFailsAfterIdAdvancesButNewIdIsIndependent() public {
+        bytes memory firstInitCode = _initCode(config, 0);
+        vm.prank(admin);
+        address first = factory.createCircle(config, firstInitCode);
+
+        vm.prank(admin);
+        vm.expectRevert(CircleFactoryV2Experimental.InvalidInitCode.selector);
+        factory.createCircle(config, firstInitCode);
+
+        vm.prank(admin);
+        address second = factory.createCircle(config, _initCode(config, 1));
+        assertTrue(first != second);
+        assertEq(factory.circleCount(), 2);
+        assertEq(factory.circleAt(0), first);
+        assertEq(factory.circleAt(1), second);
+    }
+
+    function testFuzz_RejectsAnySingleByteCreationPrefixMutation(uint8 index, uint8 delta) public {
+        vm.assume(index < 64);
+        vm.assume(delta != 0);
+        bytes memory mutated = _initCode(config, 0);
+        mutated[index] = bytes1(uint8(mutated[index]) ^ delta);
+        vm.prank(admin);
+        vm.expectRevert(CircleFactoryV2Experimental.InvalidInitCode.selector);
+        factory.createCircle(config, mutated);
+    }
+
+    function testFuzz_RejectsAnyNoncurrentCircleId(uint256 requestedId) public {
+        vm.assume(requestedId != 0);
+        vm.prank(admin);
+        vm.expectRevert(CircleFactoryV2Experimental.InvalidInitCode.selector);
+        factory.createCircle(config, _initCode(config, requestedId));
     }
 
     function test_PreservesCreatorAndConfigurationGates() public {

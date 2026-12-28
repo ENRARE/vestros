@@ -32,6 +32,10 @@ function check(value: unknown, message: string): asserts value {
   if (!value) throw new Error(`CircleFactoryV2 Anvil E2E assertion failed: ${message}`)
 }
 
+function byteLength(value: string) {
+  return (value.length - 2) / 2
+}
+
 const configTypes = [{ type: 'tuple', components: [
   { name: 'creator', type: 'address' }, { name: 'members', type: 'address[]' }, { name: 'signers', type: 'address[]' },
   { name: 'threshold', type: 'uint16' }, { name: 'settlementMode', type: 'uint8' }, { name: 'contributionAmount', type: 'uint128' },
@@ -79,6 +83,7 @@ async function main() {
   const initCode = `${vaultArtifact.bytecode.object}${constructorArgs.slice(2)}` as Hex
   const createHash = await owner.writeContract({ address: factory, abi: factoryArtifact.abi, functionName: 'createCircle', args: [config, initCode] } as never)
   const createReceipt = await publicClient.waitForTransactionReceipt({ hash: createHash })
+  const createTransaction = await publicClient.getTransaction({ hash: createHash })
   check(createReceipt.status === 'success', 'factory create must succeed under normal limits')
   const created = parseEventLogs({ abi: factoryArtifact.abi, logs: createReceipt.logs }).find((entry) => entry.eventName === 'CircleCreated') as { args: { circle: Address } }
   check(created?.args?.circle, 'CircleCreated must expose the created vault')
@@ -97,9 +102,24 @@ async function main() {
     await publicClient.waitForTransactionReceipt({ hash: await wallet.writeContract({ address: USDC, abi: tokenAbi, functionName: 'approve', args: [vault, 1_000_000n] } as never) })
     await publicClient.waitForTransactionReceipt({ hash: await wallet.writeContract({ address: vault, abi: vaultAbi, functionName: 'contribute', args: [0n, 1_000_000n] } as never) })
   }
+  const policyAbi = policyArtifact.abi
+  const pauseProposalReceipt = await publicClient.waitForTransactionReceipt({ hash: await owner.writeContract({ address: policy, abi: policyAbi, functionName: 'proposePause', args: [true] } as never) })
+  const pauseProposal = parseEventLogs({ abi: policyAbi, logs: pauseProposalReceipt.logs }).find((entry) => entry.eventName === 'GovernanceProposalProposed') as { args: { proposalId: Hex } }
+  const pauseApprovalGas: string[] = []
+  for (const account of members.slice(0, 3)) {
+    const receipt = await publicClient.waitForTransactionReceipt({ hash: await wallets[accounts.indexOf(account)].writeContract({ address: policy, abi: policyAbi, functionName: 'approvePause', args: [pauseProposal.args.proposalId] } as never) })
+    pauseApprovalGas.push(receipt.gasUsed.toString())
+  }
+  const pauseExecutionReceipt = await publicClient.waitForTransactionReceipt({ hash: await owner.writeContract({ address: policy, abi: policyAbi, functionName: 'executePause', args: [pauseProposal.args.proposalId] } as never) })
+  const unpauseProposalReceipt = await publicClient.waitForTransactionReceipt({ hash: await owner.writeContract({ address: policy, abi: policyAbi, functionName: 'proposePause', args: [false] } as never) })
+  const unpauseProposal = parseEventLogs({ abi: policyAbi, logs: unpauseProposalReceipt.logs }).find((entry) => entry.eventName === 'GovernanceProposalProposed') as { args: { proposalId: Hex } }
+  for (const account of members.slice(0, 3)) {
+    const receipt = await publicClient.waitForTransactionReceipt({ hash: await wallets[accounts.indexOf(account)].writeContract({ address: policy, abi: policyAbi, functionName: 'approvePause', args: [unpauseProposal.args.proposalId] } as never) })
+    pauseApprovalGas.push(receipt.gasUsed.toString())
+  }
+  const unpauseExecutionReceipt = await publicClient.waitForTransactionReceipt({ hash: await owner.writeContract({ address: policy, abi: policyAbi, functionName: 'executePause', args: [unpauseProposal.args.proposalId] } as never) })
   const proposalReceipt = await publicClient.waitForTransactionReceipt({ hash: await owner.writeContract({ address: vault, abi: vaultAbi, functionName: 'proposePayout', args: [0n] } as never) })
   const proposal = parseEventLogs({ abi: vaultAbi, logs: proposalReceipt.logs }).find((entry) => entry.eventName === 'PayoutProposed') as { args: { proposalId: Hex } }
-  const policyAbi = policyArtifact.abi
   for (const account of members.slice(0, 3)) {
     await publicClient.waitForTransactionReceipt({ hash: await wallets[accounts.indexOf(account)].writeContract({ address: policy, abi: policyAbi, functionName: 'approvePayout', args: [proposal.args.proposalId] } as never) })
   }
@@ -145,7 +165,40 @@ async function main() {
     localApi.stop(true)
     db.close()
   }
-  console.log(JSON.stringify({ factory, vault, policy, normalLimit: true, indexedEvents: events.length, restart: restart.status, reorg: { replaced: true, orphanedExcluded: true }, api: { json: true, onchainEvents: true }, database: dbPath }, null, 2))
+  const policyRuntime = await publicClient.getBytecode({ address: policy })
+  const vaultRuntime = await publicClient.getBytecode({ address: vault })
+  console.log(JSON.stringify({
+    factory,
+    vault,
+    policy,
+    normalLimit: true,
+    bytecode: {
+      factoryCreation: byteLength(factoryArtifact.bytecode.object),
+      factoryRuntime: byteLength(factoryArtifact.deployedBytecode.object),
+      vaultInitCodeWithArgs: byteLength(initCode),
+      vaultRuntime: vaultRuntime ? byteLength(vaultRuntime) : null,
+      policyCreation: byteLength(policyArtifact.bytecode.object),
+      policyRuntime: policyRuntime ? byteLength(policyRuntime) : null,
+      createCalldata: byteLength(createTransaction.input),
+    },
+    gas: {
+      factoryDeployment: factoryReceipt.gasUsed.toString(),
+      circleCreation: createReceipt.gasUsed.toString(),
+      governance: {
+        pauseProposal: pauseProposalReceipt.gasUsed.toString(),
+        approvals: pauseApprovalGas,
+        pauseExecution: pauseExecutionReceipt.gasUsed.toString(),
+        unpauseProposal: unpauseProposalReceipt.gasUsed.toString(),
+        unpauseExecution: unpauseExecutionReceipt.gasUsed.toString(),
+      },
+      payout: payoutReceipt.gasUsed.toString(),
+    },
+    indexedEvents: events.length,
+    restart: restart.status,
+    reorg: { replaced: true, orphanedExcluded: true },
+    api: { json: true, onchainEvents: true },
+    database: dbPath,
+  }, null, 2))
   process.exit(0)
 }
 

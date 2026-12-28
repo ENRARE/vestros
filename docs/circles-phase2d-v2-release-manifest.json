@@ -1,0 +1,65 @@
+{
+  "manifestVersion": "2d-experimental.1",
+  "status": "experimental-local-only",
+  "productionApproved": false,
+  "sourceCommit": "e63ca675f88a99fc814a06c5fa8553a49999a472",
+  "compiler": {
+    "solc": "0.8.28",
+    "optimizer": true,
+    "optimizerRuns": 200,
+    "evmVersion": "paris",
+    "foundryConfig": "foundry.toml",
+    "reproducibleCommands": [
+      "forge build --sizes --contracts contracts/CircleFactoryV2Experimental.sol",
+      "forge inspect CircleFactoryV2Experimental bytecode",
+      "forge inspect CircleFactoryV2Experimental deployedBytecode"
+    ]
+  },
+  "contracts": {
+    "CircleFactoryV2Experimental": {
+      "creationBytes": 48095,
+      "runtimeBytes": 5941,
+      "creationKeccak256": "0xa872582b8f45b1d9c4846d249fe80eea8db041258662878b0d18e177842618df",
+      "runtimeKeccak256": "0x550ca48efde8cba87f146bf3aaa830698abbab5510e80592945cfee265faa02a",
+      "bytecodePairSha256": "27ff91b13e533eb17616d32565d549a4c5d214f1001992fa05614f043212a0f6"
+    },
+    "CircleVault": {
+      "creationBytes": 41854,
+      "runtimeBytes": 13155,
+      "creationKeccak256": "0xe8cc86f9459a3fcfb1391c56c8343983a772acc66782ca6da225649490131d4f",
+      "runtimeKeccak256": "0x6ab771c3377966866a90fb9aec96e88fa82e4687a9ef9a01a759bf337f1f9ee4",
+      "bytecodePairSha256": "eaa9ff5420672e7d1e659110c3cadadcec69f55066201e914a97efd90e5631d6"
+    },
+    "CircleApprovalPolicy": {
+      "creationBytes": 22695,
+      "runtimeBytes": 21150,
+      "creationKeccak256": "0x2b7a831bd89784fb0f085265edf16375cce975b07516b2573079848b673cc6fb",
+      "runtimeKeccak256": "0x6951e52a6efe41cb5500e2ce72e92c2b49f567f821cc1e17245ca60ec40a26d9",
+      "bytecodePairSha256": "eb2ec2e015fa1c53d9d4f5ee3d6702f56265b2a7bb20ee484d90d2af85a2ce49"
+    }
+  },
+  "limits": {
+    "eip170RuntimeBytes": 24576,
+    "eip3860InitcodeBytes": 49152,
+    "factoryRuntimeHeadroomBytes": 18635,
+    "factoryInitcodeHeadroomBytes": 1057
+  },
+  "constructorEncoding": {
+    "vaultInitCode": "abi.encodePacked(CircleVault.creationCode, abi.encode(address usdc, uint256 circleId, ICircleVault.CircleConfig config))",
+    "factoryCreate": "createCircle(ICircleVault.CircleConfig config, bytes vaultInitCode)",
+    "canonicalUsdc": "0x3600000000000000000000000000000000000000"
+  },
+  "supportedChainIds": [5042002, 5042],
+  "deployment": {
+    "publicDeployment": false,
+    "financialWritesEnabled": false,
+    "arcFoundryValidation": "blocked: arc-forge and arc-anvil are not installed in the validation environment",
+    "requiredBeforePromotion": [
+      "Arc Foundry runtime and gas validation",
+      "Independent Solidity security audit",
+      "Pinned artifact transport and frontend integration review",
+      "Explicit release approval"
+    ]
+  },
+  "auditBoundary": "This manifest is separate from the frozen Circle audit manifest; the original audit does not cover CircleFactoryV2Experimental."
+}
