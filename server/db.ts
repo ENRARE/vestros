@@ -10,6 +10,7 @@ import { ensureVestingIndexSchema } from './vestingStorage'
 import { ensureCircleSchema } from './circlesStorage'
 import { ensureCircleInvitationSchema } from './circleInvitationStorage'
 import { ensureCircleIndexSchema } from './circleIndexStorage'
+import { ensureCircleRotationSchema } from './circleRotationStorage'
 
 const DB_PATH = process.env.GRANTHUB_DB_PATH ?? path.join(import.meta.dir, '../.granthub.db')
 
@@ -404,6 +405,12 @@ if (currentVersion() < 9) {
 if (currentVersion() < 10) {
   ensureCircleIndexSchema(db)
   bumpVersion(10)
+}
+
+// v11: immutable offchain five-member Circle agreement versions and wallet-bound acceptance.
+if (currentVersion() < 11) {
+  ensureCircleRotationSchema(db)
+  bumpVersion(11)
 }
 
 export function auditLog(

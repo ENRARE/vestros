@@ -55,6 +55,9 @@ export function createCircleDraft(database: Database, ownerAddress: string, inpu
 export function getCircleDraft(database: Database, id: string, ownerAddress: string): CircleDraftRecord | null {
   const row = database.prepare<Row, [string, string]>(`SELECT * FROM circle_drafts WHERE id = ? AND owner_address = ?`).get(id, normalize(ownerAddress)); return row ? fromRow(row) : null
 }
+export function getCircleDraftById(database: Database, id: string): CircleDraftRecord | null {
+  const row = database.prepare<Row, [string]>(`SELECT * FROM circle_drafts WHERE id = ?`).get(id); return row ? fromRow(row) : null
+}
 export function listCircleDrafts(database: Database, ownerAddress: string): CircleDraftRecord[] {
   return database.prepare<Row, [string]>(`SELECT * FROM circle_drafts WHERE owner_address = ? ORDER BY updated_at DESC`).all(normalize(ownerAddress)).map(fromRow)
 }

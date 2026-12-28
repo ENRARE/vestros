@@ -3,6 +3,7 @@ import { createHash, randomBytes, randomUUID } from 'node:crypto'
 import { isAddress } from 'viem'
 import { agreementHash, canonicalInvitationSnapshot } from './circleAgreement'
 import { getCircleDraft, type CircleDraftRecord } from './circlesStorage'
+import { recordAgreementAcceptanceWithinInvitationTransaction } from './circleRotationStorage'
 
 export type InvitationStatus = 'pending' | 'accepted' | 'declined' | 'expired' | 'revoked' | 'review_required'
 export type ProposedRole = 'member' | 'signer'
@@ -91,7 +92,7 @@ export function acceptInvitation(database: Database, token: string, actorAddress
   if (!['pending', 'review_required'].includes(current.status)) throw new Error(`Invitation is ${current.status}.`)
   const accepted = Number((database.prepare<{ count: number }, [string]>(`SELECT COUNT(*) as count FROM circle_invitations WHERE draft_id=? AND status='accepted'`).get(current.draftId)?.count ?? 0))
   if (accepted >= Math.max(0, draft.memberLimit - 1)) throw new Error('Circle membership capacity has been reached.')
-  const now = Math.floor(Date.now() / 1000); const transaction = database.transaction(() => { database.prepare(`UPDATE circle_invitations SET status='accepted',accepted_at=? WHERE id=? AND status IN ('pending','review_required')`).run(now, current.id); writeActivity(database, current.id, actor, 'invitation_accepted', draft.version) }); transaction(); return row(database, current.id)!
+  const now = Math.floor(Date.now() / 1000); const transaction = database.transaction(() => { database.prepare(`UPDATE circle_invitations SET status='accepted',accepted_at=? WHERE id=? AND status IN ('pending','review_required')`).run(now, current.id); recordAgreementAcceptanceWithinInvitationTransaction(database, current.draftId, actor); writeActivity(database, current.id, actor, 'invitation_accepted', draft.version) }); transaction(); return row(database, current.id)!
 }
 export function declineInvitation(database: Database, token: string, actorAddress: string): CircleInvitationRecord {
   const actor = normalize(actorAddress); const current = findInvitationByToken(database, token); if (!current) throw new Error('Invitation not found.')
