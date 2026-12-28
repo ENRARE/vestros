@@ -18,6 +18,7 @@
     "contracts:test": "forge test",
     "test:server": "node --experimental-strip-types --test server/arcRpcProxy.test.ts server/granthub-utils.test.ts server/onchain-deposit.test.ts server/onchain-activation.test.ts",
     "test:db": "bun test server/db-migration.test.ts",
+    "test:circles:browser": "bunx playwright test qa/circles-phase2c4.spec.ts --config=playwright.config.ts",
     "ops": "node scripts/verify-arc-rpc.mjs",
     "ops:verify-arc-rpc": "node scripts/verify-arc-rpc.mjs",
     "ops:mainnet-preflight": "node scripts/mainnet-preflight.mjs",
@@ -51,6 +52,7 @@
     "viem": "^2.56.3"
   },
   "devDependencies": {
+    "@playwright/test": "^1.66.1",
     "@types/node": "^24.0.0",
     "@types/react": "^18.3.12",
     "@types/react-dom": "^18.3.1",
