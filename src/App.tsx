@@ -54,6 +54,11 @@ import { useVestingEvents } from '@/hooks/useVestingEvents'
 import { useScheduleTransactionHistory, type ScheduleHistoryRecord } from '@/hooks/useScheduleTransactionHistory'
 import { selectMyVestingScheduleLogs } from '@/features/vesting/myVestingSchedule'
 import { appendLocalVestingRecords, decodeConfirmedVestingReceipt } from '@/features/vesting/transactionJournal'
+import { CirclesHomePage } from '@/circles/pages/CirclesHomePage'
+import { CircleDetailPage } from '@/circles/pages/CircleDetailPage'
+import { CreateCirclePage } from '@/circles/pages/CreateCirclePage'
+import { CircleDraftPage } from '@/circles/pages/CircleDraftPage'
+import { CircleInvitationPage } from '@/circles/pages/CircleInvitationPage'
 
 type VestingContractConfig = { address: Address; abi: Abi; chainId: number }
 
@@ -1031,6 +1036,11 @@ function AppRoutes() {
         <Route path="app/settings"         element={<SettingsPage />} />
         <Route path="app/help"             element={<HelpPage />} />
         <Route path="app/granthub/*"       element={<GrantHubWrapper />} />
+        <Route path="app/circles"           element={<CirclesHomePage />} />
+        <Route path="app/circles/new"       element={<CreateCirclePage />} />
+        <Route path="app/circles/drafts/:id" element={<CircleDraftPage />} />
+        <Route path="app/circles/invite/:token" element={<CircleInvitationPage />} />
+        <Route path="app/circles/:vault"   element={<CircleDetailPage />} />
 
         {/* Existing paths remain valid for bookmarks and internal links. */}
         <Route path="activity"          element={<ActivityPage />} />
@@ -1045,6 +1055,11 @@ function AppRoutes() {
         <Route path="settings"         element={<SettingsPage />} />
         <Route path="help"             element={<HelpPage />} />
         <Route path="granthub/*"       element={<GrantHubWrapper />} />
+        <Route path="circles"          element={<CirclesHomePage />} />
+        <Route path="circles/new"      element={<CreateCirclePage />} />
+        <Route path="circles/drafts/:id" element={<CircleDraftPage />} />
+        <Route path="circles/invite/:token" element={<CircleInvitationPage />} />
+        <Route path="circles/:vault"  element={<CircleDetailPage />} />
 
         <Route path="app/*" element={<Navigate to={APP_PATH} replace />} />
         <Route path="*" element={<Navigate to={LANDING_PATH} replace />} />

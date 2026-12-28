@@ -1,5 +1,6 @@
 export const LANDING_PATH = '/'
 export const APP_PATH = '/app'
+export const CIRCLES_PATH = '/circles'
 
 function trimTrailingSlash(pathname: string): string {
   if (pathname.length <= 1) return LANDING_PATH

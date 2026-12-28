@@ -8,9 +8,13 @@ import { handleOrgs } from './routes/orgs'
 import { handleApplications } from './routes/applications'
 import { handleAwards } from './routes/awards'
 import { handleNotifications } from './routes/notifications'
+import { handleCircles } from './routes/circles'
+import { handleCircleInvitations } from './routes/circleInvitations'
 import { handleVestingActivity } from './routes/vestingActivity'
+import { handleCircleActivity } from './routes/circleActivity'
 import { handleArcRpc } from './arcRpcProxy'
 import { runVestingIndexerOnce } from './vestingIndexer'
+import { runConfiguredCircleIndexersOnce } from './circleIndexer'
 
 const PORT = 3001
 
@@ -31,12 +35,15 @@ Bun.serve({
 
     try {
       res = await handleArcRpc(req, url)
+        ?? await handleCircleActivity(req, url)
         ?? handleVestingActivity(req, url)
         ?? await handleAuth(req, url)
         ?? await handleGrants(req, url)
         ?? await handleOrgs(req, url)
         ?? await handleApplications(req, url)
         ?? await handleAwards(req, url)
+        ?? await handleCircles(req, url)
+        ?? await handleCircleInvitations(req, url)
         ?? handleNotifications(req, url)
     } catch (err) {
       console.error('[API error]', err)
@@ -64,4 +71,16 @@ if (indexerEnabled) {
   }
   runIndexer()
   setInterval(runIndexer, indexerPollMs)
+}
+
+const circleIndexerEnabled = process.env.CIRCLE_INDEXER_ENABLED !== 'false'
+const circleIndexerPollMs = Math.max(30_000, Number(process.env.CIRCLE_INDEXER_POLL_MS ?? 120_000))
+if (circleIndexerEnabled) {
+  const runCircleIndexer = () => {
+    void runConfiguredCircleIndexersOnce().then(results => {
+      for (const result of results) if (result.error && result.status !== 'unavailable') console.error('[circle indexer]', result.error)
+    })
+  }
+  runCircleIndexer()
+  setInterval(runCircleIndexer, circleIndexerPollMs)
 }

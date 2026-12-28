@@ -64,6 +64,14 @@ export const NAV_GROUPS: NavGroup[] = [
     ],
   },
   {
+    id: 'circles',
+    label: 'Circles',
+    icon: 'Users',
+    items: [
+      { id: 'circles-home', label: 'Circles', to: '/circles', icon: 'Users', roles: ['public'], exact: true },
+    ],
+  },
+  {
     id: 'organization',
     label: 'Organisation',
     icon: 'Building2',
@@ -113,6 +121,7 @@ export const PAGE_TITLES: Record<string, string> = {
   '/reports': 'Reports',
   '/settings': 'Settings',
   '/help': 'Help & Documentation',
+  '/circles': 'Circles',
   '/granthub': 'Explore Grants',
   '/granthub/my': 'My Grants',
   '/granthub/applications': 'My Applications',

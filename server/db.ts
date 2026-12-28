@@ -7,6 +7,9 @@ import { Database } from 'bun:sqlite'
 import path from 'path'
 import { randomUUID } from 'crypto'
 import { ensureVestingIndexSchema } from './vestingStorage'
+import { ensureCircleSchema } from './circlesStorage'
+import { ensureCircleInvitationSchema } from './circleInvitationStorage'
+import { ensureCircleIndexSchema } from './circleIndexStorage'
 
 const DB_PATH = process.env.GRANTHUB_DB_PATH ?? path.join(import.meta.dir, '../.granthub.db')
 
@@ -369,6 +372,38 @@ if (currentVersion() < 5) {
 if (currentVersion() < 6) {
   ensureVestingIndexSchema(db)
   bumpVersion(6)
+}
+
+// v7: persistent, offchain Circle drafts. This migration intentionally has no
+// vault, transaction, balance, or membership-confirmation fields.
+if (currentVersion() < 7) {
+  ensureCircleSchema(db)
+  bumpVersion(7)
+}
+
+// v8: additive Vestros challenge records for domain/chain/purpose-bound auth.
+if (currentVersion() < 8) {
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS auth_challenges (
+      nonce TEXT PRIMARY KEY, address TEXT NOT NULL, chain_id INTEGER NOT NULL,
+      purpose TEXT NOT NULL, domain TEXT NOT NULL, expires_at INTEGER NOT NULL,
+      created_at INTEGER NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_auth_challenges_expiry ON auth_challenges(expires_at);
+  `)
+  bumpVersion(8)
+}
+
+// v9: exact-wallet, offchain Circle invitations and immutable agreement activity.
+if (currentVersion() < 9) {
+  ensureCircleInvitationSchema(db)
+  bumpVersion(9)
+}
+
+// v10: dedicated, read-only Circle blockchain indexing tables.
+if (currentVersion() < 10) {
+  ensureCircleIndexSchema(db)
+  bumpVersion(10)
 }
 
 export function auditLog(

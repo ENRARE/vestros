@@ -5,6 +5,18 @@ import crypto from 'node:crypto'
 
 const TOKEN_TTL_MS  = 7 * 24 * 60 * 60 * 1000 // 7 days
 const NONCE_TTL_MS  = 5 * 60 * 1000             // 5 minutes
+const VESTROS_NONCE_TTL_MS = 5 * 60 * 1000
+
+export interface VestrosChallenge {
+  version: 2
+  nonce: string
+  expiresAt: number
+  domain: string
+  chainId: number
+  address: string
+  purpose: string
+  message: string
+}
 
 export function generateNonce(address: string): { nonce: string; expiresAt: number; message: string } {
   const nonce     = crypto.randomBytes(16).toString('hex')
@@ -16,6 +28,32 @@ export function generateNonce(address: string): { nonce: string; expiresAt: numb
 
 export function buildSignMessage(nonce: string, address: string, expiresAt: number): string {
   return `Sign in to GrantHub\n\nAddress: ${address.toLowerCase()}\nNonce: ${nonce}\nExpires: ${new Date(expiresAt * 1000).toISOString()}`
+}
+
+function vestrosDomain(): string { return process.env.VESTROS_API_ORIGIN ?? 'localhost:3001' }
+export function isVestrosChainAllowed(chainId: number): boolean {
+  const configured = (process.env.VESTROS_AUTH_CHAIN_IDS ?? '5042002,5042').split(',').map((value) => Number(value.trim())).filter(Number.isInteger)
+  return configured.includes(chainId)
+}
+
+export function buildVestrosSignMessage(nonce: string, address: string, expiresAt: number, domain: string, chainId: number, purpose: string): string {
+  return `Sign in to Vestros\n\nDomain: ${domain}\nAddress: ${address.toLowerCase()}\nChain ID: ${chainId}\nPurpose: ${purpose}\nNonce: ${nonce}\nExpires: ${new Date(expiresAt * 1000).toISOString()}`
+}
+
+export function generateVestrosChallenge(address: string, chainId: number, purpose: string): VestrosChallenge {
+  const nonce = crypto.randomBytes(24).toString('hex')
+  const expiresAt = Math.floor((Date.now() + VESTROS_NONCE_TTL_MS) / 1000)
+  const domain = vestrosDomain()
+  const normalized = address.toLowerCase()
+  db.prepare(`INSERT INTO auth_challenges (nonce,address,chain_id,purpose,domain,expires_at,created_at) VALUES (?,?,?,?,?,?,unixepoch())`).run(nonce, normalized, chainId, purpose, domain, expiresAt)
+  return { version: 2, nonce, expiresAt, domain, chainId, address: normalized, purpose, message: buildVestrosSignMessage(nonce, normalized, expiresAt, domain, chainId, purpose) }
+}
+
+export async function verifyVestrosSignature(nonce: string, signature: `0x${string}`, address: string, chainId: number, purpose: string): Promise<boolean> {
+  const row = db.prepare<{ address: string; chain_id: number; purpose: string; domain: string; expires_at: number }, string>(`SELECT address,chain_id,purpose,domain,expires_at FROM auth_challenges WHERE nonce = ?`).get(nonce)
+  if (!row || row.address !== address.toLowerCase() || row.chain_id !== chainId || row.purpose !== purpose || row.expires_at < Math.floor(Date.now() / 1000)) return false
+  db.prepare(`DELETE FROM auth_challenges WHERE nonce = ?`).run(nonce)
+  try { return await verifyMessage({ address: address as `0x${string}`, message: buildVestrosSignMessage(nonce, address, row.expires_at, row.domain, chainId, purpose), signature }) } catch { return false }
 }
 
 export async function verifySignature(

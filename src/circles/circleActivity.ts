@@ -1,0 +1,7 @@
+export type CircleActivitySource = 'onchain' | 'offchain'
+export interface CircleActivityRecord { id: string; source: CircleActivitySource; type: string; summary: string; timestamp?: number; chainId?: number; blockNumber?: string; transactionHash?: string; confirmationState?: 'pending' | 'finalized'; argsJson?: string }
+export interface CircleActivityResponse { records: CircleActivityRecord[]; hasMore: boolean; nextCursor?: string; source: 'onchain'; chainId: number; vaultAddress: string; sources?: CircleActivitySource[] }
+export interface CircleSyncStatus { status: 'complete' | 'partial' | 'running' | 'pending' | 'unavailable'; headBlock?: string; finalizedBlock?: string; nextBlock?: string; lag?: string; stale: boolean; error?: string | null }
+export function activitySourceLabel(source: CircleActivitySource): string { return source === 'onchain' ? 'Verified onchain' : 'Offchain coordination' }
+export function activityTypeLabel(type: string): string { return ({ PayoutExecuted: 'Payout execution recorded', ContributionReceived: 'Contribution recorded', ContributionRefunded: 'Contribution refund recorded', CircleActivated: 'Circle terms activated', TermsAccepted: 'Circle terms accepted onchain' } as Record<string, string>)[type] ?? type.replace(/_/g, ' ') }
+export function syncStatusLabel(status: Pick<CircleSyncStatus, 'status' | 'stale'>): string { if (status.status === 'unavailable') return 'Indexer unavailable'; if (status.stale) return 'Synchronization delayed'; return 'Synchronized' }

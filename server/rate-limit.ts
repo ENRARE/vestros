@@ -66,6 +66,9 @@ export function limitVerify(ip: string) {
   return rateLimit(`verify:${ip}`, 10, 5 * 60_000)
 }
 
+export function limitVestrosChallenge(ip: string) { return rateLimit(`vestros-challenge:${ip}`, 5, 60_000) }
+export function limitVestrosVerify(ip: string) { return rateLimit(`vestros-verify:${ip}`, 10, 5 * 60_000) }
+
 /** Award activation: 5 per minute per wallet (prevents duplicate submissions) */
 export function limitActivate(address: string) {
   return rateLimit(`activate:${address}`, 5, 60_000)

@@ -3,7 +3,9 @@
 !.env.example
 .circle/
 *recovery*
+!server/circleIndexerRecovery.test.ts
 node_modules/
+cache/
 dist/
 broadcast/
 .granthub.db
