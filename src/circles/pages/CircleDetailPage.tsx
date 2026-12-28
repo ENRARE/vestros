@@ -7,6 +7,8 @@ import { CIRCLE_CONFIG, CIRCLE_ZERO_ADDRESS } from '@/circles/circleConfig'
 import { CIRCLE_FACTORY_ABI, CIRCLE_POLICY_ABI, CIRCLE_VAULT_ABI } from '@/circles/abis'
 import { CircleStatusBadge } from '@/circles/components/CircleStatusBadge'
 import { CircleActivityTimeline } from '@/circles/components/CircleActivityTimeline'
+import { CirclePhase2C1Panels } from '@/circles/components/CirclePhase2C1Panels'
+import { normalizeCircleRound, type CirclePolicySnapshot } from '@/circles/circlePhase2C1'
 import { CIRCLE_STATUS_LABELS } from '@/circles/types'
 import { Card, EmptyState, MetricTile, PageHeader } from '@/components/ui/DesignSystem'
 import { fmtAddr, fmtUsdc } from '@/formatters'
@@ -32,12 +34,28 @@ export function CircleDetailPage() {
   const { data: registered } = useReadContract({ address: CIRCLE_CONFIG.factoryAddress ?? CIRCLE_ZERO_ADDRESS, abi: CIRCLE_FACTORY_ABI, functionName: 'isCircle', args: [address], chainId: ACTIVE_ARC_CHAIN.id, query: { enabled: enabled && CIRCLE_CONFIG.readsEnabled } })
   const { data: isMember } = useReadContract({ address, abi: CIRCLE_VAULT_ABI, functionName: 'isMember', args: walletAddress ? [walletAddress] : undefined, chainId: ACTIVE_ARC_CHAIN.id, query: { enabled: enabled && Boolean(walletAddress) } })
   const { data: threshold } = useReadContract({ address: typeof policy === 'string' ? policy as Address : CIRCLE_ZERO_ADDRESS, abi: CIRCLE_POLICY_ABI, functionName: 'threshold', chainId: ACTIVE_ARC_CHAIN.id, query: { enabled: enabled && typeof policy === 'string' } })
+  const { data: roundData } = useReadContract({ address, abi: CIRCLE_VAULT_ABI, functionName: 'round', args: typeof currentRound === 'bigint' ? [currentRound] : undefined, chainId: ACTIVE_ARC_CHAIN.id, query: { enabled: enabled && typeof currentRound === 'bigint' } })
+  const { data: recoveryGracePeriod } = useReadContract({ address, abi: CIRCLE_VAULT_ABI, functionName: 'RECOVERY_GRACE_PERIOD', chainId: ACTIVE_ARC_CHAIN.id, query: { enabled } })
+  const { data: signerCount } = useReadContract({ address: typeof policy === 'string' ? policy as Address : CIRCLE_ZERO_ADDRESS, abi: CIRCLE_POLICY_ABI, functionName: 'signerCount', chainId: ACTIVE_ARC_CHAIN.id, query: { enabled: enabled && typeof policy === 'string' } })
+  const { data: signerSetVersion } = useReadContract({ address: typeof policy === 'string' ? policy as Address : CIRCLE_ZERO_ADDRESS, abi: CIRCLE_POLICY_ABI, functionName: 'signerSetVersion', chainId: ACTIVE_ARC_CHAIN.id, query: { enabled: enabled && typeof policy === 'string' } })
+  const { data: signerSetHash } = useReadContract({ address: typeof policy === 'string' ? policy as Address : CIRCLE_ZERO_ADDRESS, abi: CIRCLE_POLICY_ABI, functionName: 'signerSetHash', chainId: ACTIVE_ARC_CHAIN.id, query: { enabled: enabled && typeof policy === 'string' } })
+  const { data: contributedByMember } = useReadContract({ address, abi: CIRCLE_VAULT_ABI, functionName: 'contributedByMember', args: typeof currentRound === 'bigint' && walletAddress ? [currentRound, walletAddress] : undefined, chainId: ACTIVE_ARC_CHAIN.id, query: { enabled: enabled && typeof currentRound === 'bigint' && Boolean(walletAddress) } })
+  const { data: refundedByMember } = useReadContract({ address, abi: CIRCLE_VAULT_ABI, functionName: 'refundedByMember', args: typeof currentRound === 'bigint' && walletAddress ? [currentRound, walletAddress] : undefined, chainId: ACTIVE_ARC_CHAIN.id, query: { enabled: enabled && typeof currentRound === 'bigint' && Boolean(walletAddress) } })
 
   if (!vault) {
     return <div className="px-6 py-6 max-w-3xl mx-auto w-full"><EmptyState icon={<CircleAlert size={20} />} title="Invalid circle address" body="Open a Circle using its checksummed vault address." /></div>
   }
 
   const statusNumber = typeof status === 'number' ? status : typeof status === 'bigint' ? Number(status) : undefined
+  const round = typeof currentRound === 'bigint' ? normalizeCircleRound(roundData, currentRound) : undefined
+  if (round && typeof contributedByMember === 'bigint') round.memberContributed = contributedByMember
+  if (round && typeof refundedByMember === 'bigint') round.memberRefunded = refundedByMember
+  const policySnapshot: CirclePolicySnapshot = {
+    threshold: typeof threshold === 'bigint' ? threshold : undefined,
+    signerCount: typeof signerCount === 'number' ? BigInt(signerCount) : typeof signerCount === 'bigint' ? signerCount : undefined,
+    signerSetVersion: typeof signerSetVersion === 'number' ? BigInt(signerSetVersion) : typeof signerSetVersion === 'bigint' ? signerSetVersion : undefined,
+    signerSetHash: typeof signerSetHash === 'string' ? signerSetHash : undefined,
+  }
   const verified = CIRCLE_CONFIG.readsEnabled && registered === true && typeof vaultFactory === 'string' && vaultFactory.toLowerCase() === CIRCLE_CONFIG.factoryAddress?.toLowerCase() && typeof vaultUsdc === 'string'
   const tabs = ['overview', 'members', 'schedule', 'signatures', 'activity', 'settings'] as const
 
@@ -63,8 +81,8 @@ export function CircleDetailPage() {
         </div>
         </>}
         {tab === 'members' && <><h3 className="display text-base font-bold" style={{ color: 'var(--ink)' }}>Members</h3><p className="text-sm mt-2" style={{ color: 'var(--muted)' }}>The frozen vault ABI supports membership checks and invitations, but does not expose a member enumeration. No member list is invented here.</p><p className="text-sm mt-4" style={{ color: 'var(--ink-2)' }}>{walletAddress ? (isMember === true ? 'Connected wallet is a member.' : isMember === false ? 'Connected wallet is not a member.' : 'Membership check unavailable.') : 'Connect a wallet to check membership.'}</p><p className="text-xs mt-4" style={{ color: 'var(--subtle)' }}>Invitation acceptance and member administration require an authorized nonfinancial backend/indexer or a later contract write phase.</p></>}
-        {tab === 'schedule' && <><h3 className="display text-base font-bold" style={{ color: 'var(--ink)' }}>Contribution schedule</h3><p className="text-sm mt-2" style={{ color: 'var(--muted)' }}>Current round {typeof currentRound === 'bigint' ? currentRound.toString() : '—'} is read from the vault. Frequency and full payout rotation are not encoded as enumerable metadata in the current read model.</p><p className="text-sm mt-4" style={{ color: 'var(--ink-2)' }}>{typeof contributionAmount === 'bigint' ? `${fmtUsdc(contributionAmount)} USDC per member` : 'Contribution amount unavailable'}</p></>}
-        {tab === 'signatures' && <><h3 className="display text-base font-bold" style={{ color: 'var(--ink)' }}>Collective Signatures policy</h3><p className="text-sm mt-2" style={{ color: 'var(--muted)' }}>{typeof threshold === 'bigint' ? `Threshold: ${threshold.toString()} signatures` : 'Threshold unavailable'} · Policy: {typeof policy === 'string' ? fmtAddr(policy) : '—'}</p><p className="text-xs mt-4" style={{ color: 'var(--subtle)' }}>Signer identity enumeration is not exposed by the policy ABI; individual signer checks are available to a future review workflow.</p></>}
+        {tab === 'schedule' && <><h3 className="display text-base font-bold" style={{ color: 'var(--ink)' }}>Contribution and payout workspace</h3><p className="text-sm mt-2" style={{ color: 'var(--muted)' }}>Read-only Phase 2C.1 status for the current round. Weekly or monthly rotation terms remain draft context unless a future contract exposes them directly.</p><CirclePhase2C1Panels vault={vault} chainId={ACTIVE_ARC_CHAIN.id} policyAddress={typeof policy === 'string' && isAddress(policy) ? policy : undefined} round={round} recoveryGracePeriod={typeof recoveryGracePeriod === 'bigint' ? recoveryGracePeriod : undefined} policy={policySnapshot} /></>}
+        {tab === 'signatures' && <><h3 className="display text-base font-bold" style={{ color: 'var(--ink)' }}>Collective Signatures policy</h3><p className="text-sm mt-2" style={{ color: 'var(--muted)' }}>{typeof threshold === 'bigint' ? `Threshold: ${threshold.toString()} signatures` : 'Threshold unavailable'} · Policy: {typeof policy === 'string' ? fmtAddr(policy) : '—'}</p><p className="text-xs mt-4" style={{ color: 'var(--subtle)' }}>Signer identity enumeration is not exposed by the policy ABI. Open Contribution and payout workspace for read-only quorum, proposal, recovery, and refund status.</p></>}
         {tab === 'activity' && <CircleActivityTimeline vault={vault} chainId={ACTIVE_ARC_CHAIN.id} draftId={searchParams.get('draftId') ?? undefined} />}
         {tab === 'settings' && <><h3 className="display text-base font-bold" style={{ color: 'var(--ink)' }}>Settings</h3><p className="text-sm mt-2" style={{ color: 'var(--muted)' }}>Circle settings are read-only in Phase 2A. No write controls, financial commitments, or invitations are sent from this page.</p></>}
       </Card>
