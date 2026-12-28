@@ -1,4 +1,5 @@
 import { isAddress, type Address } from 'viem'
+import { ARC_MAINNET_CHAIN_ID, ARC_TESTNET_CHAIN_ID, CANONICAL_ARC_USDC } from './circleRotation.ts'
 
 export type CircleNetwork = 'testnet' | 'mainnet'
 
@@ -17,6 +18,8 @@ export interface CircleRuntimeConfig {
 }
 
 export const CIRCLE_ZERO_ADDRESS = '0x0000000000000000000000000000000000000000' as Address
+export const CIRCLE_CHAIN_ID = import.meta.env?.VITE_CHAIN_ENV === 'mainnet' ? ARC_MAINNET_CHAIN_ID : ARC_TESTNET_CHAIN_ID
+export const CIRCLE_USDC_ADDRESS = CANONICAL_ARC_USDC
 
 const activeNetwork: CircleNetwork = import.meta.env?.VITE_CHAIN_ENV === 'mainnet' ? 'mainnet' : 'testnet'
 

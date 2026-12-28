@@ -1,5 +1,6 @@
 import { resolveCircleApiBaseUrl } from './circleBackend.ts'
 import type { CircleActivityResponse, CircleSyncStatus } from './circleActivity.ts'
+import type { AgreementIssue, FactoryCompatibility, FiveMemberAgreement } from './circleRotation.ts'
 
 export interface CircleApiDraft {
   id: string; ownerAddress: string; name: string; description: string; circleType: string; visibility: string
@@ -9,6 +10,17 @@ export interface CircleApiDraft {
 }
 export interface CircleApiStatus { available: boolean; financialWritesEnabled: boolean; capabilities: { drafts: boolean; invitations: boolean; indexing: boolean; notifications: boolean } }
 export interface CircleInvitationCreation { id: string; draftId: string; inviteeAddress: string; proposedRole: string; status: string; draftVersion: number; expiresAt: number; token: string }
+export interface CircleAgreementApiResponse {
+  draftId: string; version: number; draftVersion: number; currentDraftVersion: number; hash: string; canonicalJson: string
+  agreement: FiveMemberAgreement; compatibility: FactoryCompatibility; readiness: CircleAgreementReadinessApi | null
+}
+export interface CircleAgreementReadinessApi {
+  status: 'not_validated' | 'stale' | 'blocked' | 'awaiting_acceptance' | 'ready'; ready: boolean; currentVersion: number | null; agreementHash: string | null
+  draftVersion: number; agreementDraftVersion: number | null; allMembersAccepted: boolean; allSignersAccepted: boolean
+  participants: Array<{ address: string; roles: string[]; accepted: boolean; acceptedAt: number | null; invitationStatus: string | null }>
+  errors: AgreementIssue[]; warnings: AgreementIssue[]
+}
+export type CircleAgreementValidationRequest = { chainId: number; usdcAddress: string; rotationRecipients?: string[]; signerRoles?: Array<{ address: string; role: string }>; proposalLifetimeSeconds?: number; expectedDraftVersion?: number }
 export class CircleBackendUnavailableError extends Error { constructor(message = 'Circle backend is unavailable.') { super(message); this.name = 'CircleBackendUnavailableError' } }
 
 const baseUrl = () => {
@@ -49,6 +61,11 @@ export const circleApi = {
   declineInvitation: (token: string) => apiFetch<{ status: string }>(`/api/circles/invitations/${encodeURIComponent(token)}/decline`, { method: 'POST', body: '{}' }),
   revokeInvitation: (id: string) => apiFetch<{ status: string }>(`/api/circles/invitations/${encodeURIComponent(id)}/revoke`, { method: 'POST', body: '{}' }),
   updateInvitationRole: (id: string, proposedRole: 'member' | 'signer') => apiFetch<{ status: string; proposedRole: string }>(`/api/circles/invitations/${encodeURIComponent(id)}/role`, { method: 'PATCH', body: JSON.stringify({ proposedRole }) }),
+  validateAgreement: (draftId: string, body: CircleAgreementValidationRequest) => apiFetch<CircleAgreementApiResponse>(`/api/circles/drafts/${encodeURIComponent(draftId)}/agreement/validate`, { method: 'POST', body: JSON.stringify(body) }),
+  getAgreement: (draftId: string) => apiFetch<CircleAgreementApiResponse>(`/api/circles/drafts/${encodeURIComponent(draftId)}/agreement`),
+  getRotationPreview: (draftId: string) => apiFetch<Pick<CircleAgreementApiResponse, 'draftId' | 'version' | 'hash' | 'agreement' | 'compatibility'>>(`/api/circles/drafts/${encodeURIComponent(draftId)}/rotation-preview`),
+  getAgreementReadiness: (draftId: string) => apiFetch<CircleAgreementReadinessApi>(`/api/circles/drafts/${encodeURIComponent(draftId)}/readiness`),
+  acceptAgreement: (draftId: string, body: { expectedVersion?: number; expectedHash?: string }) => apiFetch<{ draftId: string; agreementVersion: number; agreementHash: string; participantAddress: string; acceptedAt: number }>(`/api/circles/drafts/${encodeURIComponent(draftId)}/agreement/accept`, { method: 'POST', body: JSON.stringify(body) }),
   circleOnchainActivity: (vault: string, params = '') => apiFetch<CircleActivityResponse>(`/api/circles/${encodeURIComponent(vault)}/onchain-events${params}`),
   circleActivity: (vault: string, params = '') => apiFetch<CircleActivityResponse>(`/api/circles/${encodeURIComponent(vault)}/activity${params}`),
   circleSync: (vault: string, chainId: number) => apiFetch<CircleSyncStatus>(`/api/circles/${encodeURIComponent(vault)}/sync?chainId=${chainId}`),
