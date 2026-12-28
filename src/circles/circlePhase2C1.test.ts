@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { projectCirclePhase2C1, normalizeCirclePayoutProposal, normalizeCircleRound } from './circlePhase2C1.ts'
+import { projectCirclePhase2C1, normalizeCircleGovernanceProposal, normalizeCirclePayoutProposal, normalizeCircleRound, normalizeCircleSignerSetChange } from './circlePhase2C1.ts'
 
 const round = {
   roundId: 2n, requiredFunding: 500n, contributed: 300n, payout: 500n,
@@ -15,6 +15,10 @@ void test('normalizes frozen vault tuples without losing bigint precision', () =
   const proposal = normalizeCirclePayoutProposal([1n, 2n, round.recipient, 500n, 3_000n, 1_500n, false, false, '0xterms', 1n, '0xsigners', 3n, 0n])
   assert.equal(proposal?.amount, 500n)
   assert.equal(proposal?.threshold, 3n)
+  const governance = normalizeCircleGovernanceProposal([1n, true, 4_000n, 1_500n, false, false, '0xterms', 1n, '0xsigners', 3n, 0n])
+  assert.equal(governance?.pause, true)
+  const signerChange = normalizeCircleSignerSetChange([2n, 1n, '0xold', '0xnew', 3n, 2n, 5_000n, false, false])
+  assert.equal(signerChange?.executeAfter, 5_000n)
 })
 
 void test('projects progress, recipient, and strict recovery boundary', () => {
@@ -49,4 +53,19 @@ void test('does not fabricate balances or states when reads are unavailable', ()
   assert.equal(projection.round.progressBps, undefined)
   assert.equal(projection.recovery.basis, 'unavailable')
   assert.equal(projection.refunds.memberRefundable, undefined)
+})
+
+void test('projects governance and signer-set activity without inventing identities', () => {
+  const projection = projectCirclePhase2C1({
+    activity: [
+      { id: 'gp', source: 'onchain', type: 'GovernanceProposalProposed', summary: 'governance', blockNumber: '20', argsJson: JSON.stringify({ proposalId: '0xgov', pause: true, expiresAt: '100' }) },
+      { id: 'ga', source: 'onchain', type: 'GovernanceProposalApproved', summary: 'approval', blockNumber: '21', argsJson: JSON.stringify({ proposalId: '0xgov', signer: round.recipient }) },
+      { id: 'sp', source: 'onchain', type: 'SignerSetProposed', summary: 'signer set', blockNumber: '22', argsJson: JSON.stringify({ changeId: '0xchange', executeAfter: '200' }) },
+      { id: 'sa', source: 'onchain', type: 'SignerSetApproved', summary: 'approval', blockNumber: '23', argsJson: JSON.stringify({ changeId: '0xchange', signer: round.recipient }) },
+    ],
+  })
+  assert.equal(projection.governance.proposal?.pause, true)
+  assert.equal(projection.governance.proposal?.approvalsIndexed, 1)
+  assert.equal(projection.governance.signerSetChange?.executeAfter, 200n)
+  assert.deepEqual(projection.governance.proposal?.approvalSigners, [round.recipient])
 })

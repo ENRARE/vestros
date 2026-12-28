@@ -6,6 +6,8 @@ import { circleApi } from '@/circles/circleApi'
 import type { CircleActivityRecord } from '@/circles/circleActivity'
 import {
   normalizeCirclePayoutProposal,
+  normalizeCircleGovernanceProposal,
+  normalizeCircleSignerSetChange,
   projectCirclePhase2C1,
   proposalStatusLabel,
   type CirclePolicySnapshot,
@@ -47,6 +49,7 @@ export function CirclePhase2C1Panels({
   round,
   recoveryGracePeriod,
   recoveryEpoch,
+  walletAddress,
   policy,
 }: {
   vault: Address
@@ -55,6 +58,7 @@ export function CirclePhase2C1Panels({
   round?: CircleRoundSnapshot
   recoveryGracePeriod?: bigint
   recoveryEpoch?: bigint
+  walletAddress?: Address
   policy: CirclePolicySnapshot
 }) {
   const [activity, setActivity] = useState<CircleActivityRecord[]>([])
@@ -115,6 +119,50 @@ export function CirclePhase2C1Panels({
     chainId,
     query: { enabled: Boolean(policyAddress && proposalIdHex) },
   })
+  const governanceId = projection.governance.proposal?.proposalId
+  const governanceIdHex = governanceId && isHex(governanceId, { strict: false }) ? governanceId : undefined
+  const signerChangeId = projection.governance.signerSetChange?.changeId
+  const signerChangeIdHex = signerChangeId && isHex(signerChangeId, { strict: false }) ? signerChangeId : undefined
+  const governanceProposalRead = useReadContract({
+    address: policyAddressForRead,
+    abi: CIRCLE_POLICY_ABI,
+    functionName: 'pauseProposal',
+    args: governanceIdHex ? [governanceIdHex] : undefined,
+    chainId,
+    query: { enabled: Boolean(policyAddress && governanceIdHex) },
+  })
+  const governanceApprovalCountRead = useReadContract({
+    address: policyAddressForRead,
+    abi: CIRCLE_POLICY_ABI,
+    functionName: 'pauseApprovalCount',
+    args: governanceIdHex ? [governanceIdHex] : undefined,
+    chainId,
+    query: { enabled: Boolean(policyAddress && governanceIdHex) },
+  })
+  const governanceStatusRead = useReadContract({
+    address: policyAddressForRead,
+    abi: CIRCLE_POLICY_ABI,
+    functionName: 'pauseProposalStatus',
+    args: governanceIdHex ? [governanceIdHex] : undefined,
+    chainId,
+    query: { enabled: Boolean(policyAddress && governanceIdHex) },
+  })
+  const signerSetChangeRead = useReadContract({
+    address: policyAddressForRead,
+    abi: CIRCLE_POLICY_ABI,
+    functionName: 'signerSetChange',
+    args: signerChangeIdHex ? [signerChangeIdHex] : undefined,
+    chainId,
+    query: { enabled: Boolean(policyAddress && signerChangeIdHex) },
+  })
+  const connectedSignerRead = useReadContract({
+    address: policyAddressForRead,
+    abi: CIRCLE_POLICY_ABI,
+    functionName: 'isSigner',
+    args: walletAddress ? [walletAddress] : undefined,
+    chainId,
+    query: { enabled: Boolean(policyAddress && walletAddress) },
+  })
 
   const directProposal = useMemo(() => normalizeCirclePayoutProposal(proposalRead.data), [proposalRead.data])
   const directApprovalCount = typeof approvalCountRead.data === 'bigint' ? approvalCountRead.data : undefined
@@ -127,6 +175,20 @@ export function CirclePhase2C1Panels({
   const progressBps = approvals != null && proposalThreshold != null && proposalThreshold > 0n
     ? approvals >= proposalThreshold ? 10_000n : approvals * 10_000n / proposalThreshold
     : undefined
+  const directGovernanceProposal = useMemo(() => normalizeCircleGovernanceProposal(governanceProposalRead.data), [governanceProposalRead.data])
+  const directSignerSetChange = useMemo(() => normalizeCircleSignerSetChange(signerSetChangeRead.data), [signerSetChangeRead.data])
+  const governanceApprovals = typeof governanceApprovalCountRead.data === 'bigint' ? governanceApprovalCountRead.data : BigInt(projection.governance.proposal?.approvalsIndexed ?? 0)
+  const governanceThreshold = directGovernanceProposal?.threshold ?? policy.threshold
+  const governanceProgressBps = governanceThreshold != null && governanceThreshold > 0n
+    ? governanceApprovals >= governanceThreshold ? 10_000n : governanceApprovals * 10_000n / governanceThreshold
+    : undefined
+  const directGovernanceStatus = typeof governanceStatusRead.data === 'number'
+    ? governanceStatusRead.data
+    : typeof governanceStatusRead.data === 'bigint' ? Number(governanceStatusRead.data) : undefined
+  const governanceStatus = directGovernanceStatus == null
+    ? projection.governance.proposal?.status === 'approved' ? 'Approved' : projection.governance.proposal?.status === 'executed' ? 'Executed' : projection.governance.proposal?.status === 'invalidated' ? 'Invalidated' : projection.governance.proposal ? 'Pending approval' : 'No proposal'
+    : proposalStatusLabel(directGovernanceStatus)
+  const signerChangeApprovals = directSignerSetChange?.approvalCount ?? BigInt(projection.governance.signerSetChange?.approvalsIndexed ?? 0)
 
   return (
     <div className="mt-5 space-y-4">
@@ -150,6 +212,28 @@ export function CirclePhase2C1Panels({
             <p>Payout deadline: {unixDate(projection.round.payoutDeadline)}</p>
           </div>
           <ReadOnlyNote>Rotation frequency and future recipients are not enumerable in the frozen vault ABI. Draft terms are not treated as onchain facts.</ReadOnlyNote>
+        </Card>
+        <Card>
+          <div className="flex items-center justify-between gap-3">
+            <h4 className="display text-sm font-bold" style={{ color: 'var(--ink)' }}>Governance status</h4>
+            <StatusBadge label={governanceStatus} variant={statusVariant(governanceStatus)} />
+          </div>
+          {projection.governance.proposal ? (
+            <div className="mt-4 space-y-2 text-xs" style={{ color: 'var(--ink-2)' }}>
+              <p>Pause proposal: <span className="mono">{fmtAddr(projection.governance.proposal.proposalId)}</span></p>
+              <p>Requested state: {directGovernanceProposal?.pause == null ? projection.governance.proposal.pause == null ? 'Unavailable' : projection.governance.proposal.pause ? 'Paused' : 'Active' : directGovernanceProposal.pause ? 'Paused' : 'Active'}</p>
+              <p>Approvals: {governanceApprovals.toString()} of {governanceThreshold == null ? 'unavailable' : governanceThreshold.toString()}</p>
+              <p>Expires: {unixDate(directGovernanceProposal?.expiresAt)}</p>
+              <p>Connected wallet signer: {typeof connectedSignerRead.data === 'boolean' ? connectedSignerRead.data ? 'Yes' : 'No' : 'Unavailable'}</p>
+            </div>
+          ) : <p className="text-sm mt-4" style={{ color: 'var(--muted)' }}>No verified pause or unpause proposal is present.</p>}
+          <div className="mt-4 space-y-2 text-xs" style={{ color: 'var(--ink-2)' }}>
+            <p>Signer-set change: {projection.governance.signerSetChange ? fmtAddr(projection.governance.signerSetChange.changeId) : 'Unavailable'}</p>
+            <p>Recorded change approvals: {projection.governance.signerSetChange ? signerChangeApprovals.toString() : 'Unavailable'}</p>
+            <p>Execute after: {unixDate(directSignerSetChange?.executeAfter ?? projection.governance.signerSetChange?.executeAfter)}</p>
+            <p>Quorum progress: {governanceProgressBps == null ? 'Unavailable' : `${(Number(governanceProgressBps) / 100).toFixed(0)}%`}</p>
+          </div>
+          <ReadOnlyNote>Governance records are read-only here. Proposed offchain roles do not change the onchain signer set.</ReadOnlyNote>
         </Card>
 
         <Card>

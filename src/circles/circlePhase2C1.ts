@@ -43,6 +43,50 @@ export interface CirclePolicySnapshot {
   proposalStatus?: number
 }
 
+export interface CircleGovernanceProposalActivity {
+  proposalId: string
+  pause?: boolean
+  approvalsIndexed: number
+  approvalSigners: string[]
+  status: 'proposed' | 'approved' | 'executed' | 'invalidated'
+  blockNumber?: string
+}
+
+export interface CircleSignerSetActivity {
+  changeId: string
+  approvalsIndexed: number
+  approvalSigners: string[]
+  status: 'proposed' | 'executed'
+  executeAfter?: bigint
+  blockNumber?: string
+}
+
+export interface CircleGovernanceProposalSnapshot {
+  governanceNonce: bigint
+  pause: boolean
+  expiresAt: bigint
+  createdAt: bigint
+  executed: boolean
+  cancelled: boolean
+  termsHash: string
+  signerSetVersion: bigint
+  signerSetHash: string
+  threshold: bigint
+  recoveryEpoch: bigint
+}
+
+export interface CircleSignerSetChangeSnapshot {
+  governanceNonce: bigint
+  signerSetVersion: bigint
+  previousSignerSetHash: string
+  proposedSignerSetHash: string
+  proposedThreshold: bigint
+  approvalCount: bigint
+  executeAfter: bigint
+  executed: boolean
+  cancelled: boolean
+}
+
 export interface CirclePhase2C1Input {
   round?: CircleRoundSnapshot
   policy?: CirclePolicySnapshot
@@ -81,6 +125,10 @@ export interface CirclePhase2C1Projection {
     expiresAt?: bigint
     recipient?: string
     amount?: bigint
+  }
+  governance: {
+    proposal?: CircleGovernanceProposalActivity
+    signerSetChange?: CircleSignerSetActivity
   }
   recovery: {
     eligibleAt?: bigint
@@ -170,6 +218,36 @@ export function normalizeCirclePayoutProposal(value: unknown): CirclePayoutPropo
   return { proposalNonce, roundId, recipient, amount, expiresAt, createdAt, executed, cancelled, termsHash, signerSetVersion, signerSetHash, threshold, recoveryEpoch }
 }
 
+export function normalizeCircleGovernanceProposal(value: unknown): CircleGovernanceProposalSnapshot | undefined {
+  const governanceNonce = asBigInt(valueAt(value, 'governanceNonce', 0))
+  const pause = asBoolean(valueAt(value, 'pause', 1))
+  const expiresAt = asBigInt(valueAt(value, 'expiresAt', 2))
+  const createdAt = asBigInt(valueAt(value, 'createdAt', 3))
+  const executed = asBoolean(valueAt(value, 'executed', 4))
+  const cancelled = asBoolean(valueAt(value, 'cancelled', 5))
+  const termsHash = asString(valueAt(value, 'termsHash', 6))
+  const signerSetVersion = asBigInt(valueAt(value, 'signerSetVersion', 7))
+  const signerSetHash = asString(valueAt(value, 'signerSetHash', 8))
+  const threshold = asBigInt(valueAt(value, 'threshold', 9))
+  const recoveryEpoch = asBigInt(valueAt(value, 'recoveryEpoch', 10))
+  if (governanceNonce == null || pause == null || expiresAt == null || createdAt == null || executed == null || cancelled == null || !termsHash || signerSetVersion == null || !signerSetHash || threshold == null || recoveryEpoch == null) return undefined
+  return { governanceNonce, pause, expiresAt, createdAt, executed, cancelled, termsHash, signerSetVersion, signerSetHash, threshold, recoveryEpoch }
+}
+
+export function normalizeCircleSignerSetChange(value: unknown): CircleSignerSetChangeSnapshot | undefined {
+  const governanceNonce = asBigInt(valueAt(value, 'governanceNonce', 0))
+  const signerSetVersion = asBigInt(valueAt(value, 'signerSetVersion', 1))
+  const previousSignerSetHash = asString(valueAt(value, 'previousSignerSetHash', 2))
+  const proposedSignerSetHash = asString(valueAt(value, 'proposedSignerSetHash', 3))
+  const proposedThreshold = asBigInt(valueAt(value, 'proposedThreshold', 4))
+  const approvalCount = asBigInt(valueAt(value, 'approvalCount', 5))
+  const executeAfter = asBigInt(valueAt(value, 'executeAfter', 6))
+  const executed = asBoolean(valueAt(value, 'executed', 7))
+  const cancelled = asBoolean(valueAt(value, 'cancelled', 8))
+  if (governanceNonce == null || signerSetVersion == null || !previousSignerSetHash || !proposedSignerSetHash || proposedThreshold == null || approvalCount == null || executeAfter == null || executed == null || cancelled == null) return undefined
+  return { governanceNonce, signerSetVersion, previousSignerSetHash, proposedSignerSetHash, proposedThreshold, approvalCount, executeAfter, executed, cancelled }
+}
+
 function parseArgs(record: CircleActivityRecord): Record<string, unknown> | undefined {
   if (!record.argsJson) return undefined
   try {
@@ -184,6 +262,15 @@ function eventValue(record: CircleActivityRecord, key: string): string | undefin
 
 function eventRoundId(record: CircleActivityRecord): bigint | undefined {
   return asBigInt(parseArgs(record)?.roundId)
+}
+
+function eventBoolean(record: CircleActivityRecord, key: string): boolean | undefined {
+  const value = parseArgs(record)?.[key]
+  return typeof value === 'boolean' ? value : undefined
+}
+
+function eventBigInt(record: CircleActivityRecord, key: string): bigint | undefined {
+  return asBigInt(parseArgs(record)?.[key])
 }
 
 function orderedActivity(activity: readonly CircleActivityRecord[]): CircleActivityRecord[] {
@@ -217,6 +304,41 @@ function proposalActivity(activity: readonly CircleActivityRecord[], roundId: bi
   return [...proposals.values()].sort((left, right) => (asBigInt(left.blockNumber) ?? 0n) > (asBigInt(right.blockNumber) ?? 0n) ? -1 : 1)[0]
 }
 
+function governanceActivity(activity: readonly CircleActivityRecord[]): CirclePhase2C1Projection['governance'] {
+  const proposals = new Map<string, CircleGovernanceProposalActivity>()
+  const signerSets = new Map<string, CircleSignerSetActivity>()
+  for (const record of orderedActivity(activity)) {
+    const proposalId = eventValue(record, 'proposalId')
+    const changeId = eventValue(record, 'changeId')
+    if (proposalId && (record.type === 'GovernanceProposalProposed' || proposals.has(proposalId))) {
+      const current = proposals.get(proposalId) ?? { proposalId, approvalsIndexed: 0, approvalSigners: [], status: 'proposed' as const }
+      if (record.type === 'GovernanceProposalProposed') current.pause = eventBoolean(record, 'pause')
+      if (record.type === 'GovernanceProposalApproved') {
+        const signer = eventValue(record, 'signer')
+        if (signer && !current.approvalSigners.includes(signer.toLowerCase())) current.approvalSigners.push(signer.toLowerCase())
+        current.approvalsIndexed = current.approvalSigners.length
+        current.status = 'approved'
+      } else if (record.type === 'GovernanceProposalExecuted') current.status = 'executed'
+      else if (record.type === 'GovernanceProposalInvalidated') current.status = 'invalidated'
+      current.blockNumber = record.blockNumber ?? current.blockNumber
+      proposals.set(proposalId, current)
+    }
+    if (changeId && (record.type === 'SignerSetProposed' || signerSets.has(changeId))) {
+      const current = signerSets.get(changeId) ?? { changeId, approvalsIndexed: 0, approvalSigners: [], status: 'proposed' as const }
+      if (record.type === 'SignerSetProposed') current.executeAfter = eventBigInt(record, 'executeAfter')
+      if (record.type === 'SignerSetApproved') {
+        const signer = eventValue(record, 'signer')
+        if (signer && !current.approvalSigners.includes(signer.toLowerCase())) current.approvalSigners.push(signer.toLowerCase())
+        current.approvalsIndexed = current.approvalSigners.length
+      } else if (record.type === 'SignerSetExecuted') current.status = 'executed'
+      current.blockNumber = record.blockNumber ?? current.blockNumber
+      signerSets.set(changeId, current)
+    }
+  }
+  const latest = <T extends { blockNumber?: string }>(values: T[]): T | undefined => values.sort((left, right) => (asBigInt(left.blockNumber) ?? 0n) > (asBigInt(right.blockNumber) ?? 0n) ? -1 : 1)[0]
+  return { proposal: latest([...proposals.values()]), signerSetChange: latest([...signerSets.values()]) }
+}
+
 function roundStatus(status: number | undefined): [CircleRoundStatus, string] {
   return status == null ? ['unknown', 'Unknown'] : ROUND_STATUS_LABELS[status] ?? ['unknown', 'Unknown']
 }
@@ -248,6 +370,7 @@ export function projectCirclePhase2C1(input: CirclePhase2C1Input): CirclePhase2C
   const eligible = eligibleAt != null && now >= eligibleAt
   const activity = input.activity ?? []
   const latest = round ? proposalActivity(activity, round.roundId) : undefined
+  const governance = governanceActivity(activity)
   const [proposalState, proposalStateLabel] = proposalStatus(input.policy?.proposalStatus)
   const proposal = latest ? {
     proposalId: latest.proposalId,
@@ -264,6 +387,7 @@ export function projectCirclePhase2C1(input: CirclePhase2C1Input): CirclePhase2C
   return {
     round: { status, statusLabel, recipient: round?.recipient, requiredFunding, contributed, remainingFunding, progressBps, contributionDeadline: round?.contributionDeadline, payoutDeadline: round?.payoutDeadline },
     proposal,
+    governance,
     recovery: { eligibleAt, countdownSeconds: eligibleAt == null || eligible ? 0n : eligibleAt - now, eligible, basis, message: recoveryMessage },
     refunds: { roundRefunded: round?.refunded, memberRefundable, refundEvents, message: memberRefundable == null ? 'Connect a verified member wallet to calculate its unrefunded contribution.' : memberRefundable > 0n ? 'This wallet has an unrefunded contribution in the current round if the round is recoverable.' : 'No unrefunded contribution is reported for this wallet in the current round.' },
     limitations,
