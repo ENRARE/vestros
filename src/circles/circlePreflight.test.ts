@@ -73,3 +73,19 @@ void test('does not silently turn factory errors into warnings', () => {
   const result = buildCircleActivationPreflight(input({ compatibility: broken }))
   assert.equal(result.findings.find((entry) => entry.code === 'FACTORY_DEADLINE_NOT_FUTURE')?.status, 'blocked')
 })
+
+void test('distinguishes approved experimental V2 while keeping activation and financial writes blocked', () => {
+  const result = buildCircleActivationPreflight(input({ runtime: { ...input().runtime, factoryVariant: 'experimental-v2', releaseManifestVersion: '2d-experimental.1', factoryAbiCompatible: true, deploymentAuthorization: 'unverified' } }))
+  assert.equal(result.findings.find((entry) => entry.code === 'FACTORY_VARIANT')?.status, 'passed')
+  assert.equal(result.findings.find((entry) => entry.code === 'V2_RELEASE_MANIFEST')?.status, 'passed')
+  assert.equal(result.findings.find((entry) => entry.code === 'DEPLOYMENT_AUTHORIZATION')?.status, 'unverified')
+  assert.equal(result.findings.find((entry) => entry.code === 'FINANCIAL_POLICY')?.status, 'blocked')
+  assert.equal(result.activatable, false)
+})
+
+void test('blocks unsupported V2 versions and ABI mismatches before deployment review', () => {
+  const result = buildCircleActivationPreflight(input({ runtime: { ...input().runtime, factoryVariant: 'experimental-v2', releaseManifestVersion: '2d-experimental.99', factoryAbiCompatible: false } }))
+  assert.equal(result.findings.find((entry) => entry.code === 'V2_RELEASE_MANIFEST')?.status, 'blocked')
+  assert.equal(result.findings.find((entry) => entry.code === 'FACTORY_ABI')?.status, 'blocked')
+  assert.equal(result.activatable, false)
+})

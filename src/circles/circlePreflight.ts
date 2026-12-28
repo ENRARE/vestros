@@ -1,4 +1,5 @@
 import type { AgreementIssue, FactoryCompatibility, FiveMemberAgreement } from './circleRotation.ts'
+import { APPROVED_V2_MANIFEST_VERSION, type CircleDeploymentAuthorization, type CircleFactoryVariant } from './circleConfig.ts'
 import { ARC_MAINNET_CHAIN_ID, ARC_TESTNET_CHAIN_ID, CANONICAL_ARC_USDC, ISUSU_MEMBER_COUNT } from './circleRotation.ts'
 
 export type CirclePreflightStatus = 'passed' | 'warning' | 'blocked' | 'unverified'
@@ -30,6 +31,10 @@ export interface CirclePreflightRuntime {
   currentVaultVerified: boolean
   independentAuditApproved: boolean
   financialWritesEnabled: boolean
+  factoryVariant?: CircleFactoryVariant
+  releaseManifestVersion?: string
+  factoryAbiCompatible?: boolean
+  deploymentAuthorization?: CircleDeploymentAuthorization
 }
 
 export interface CirclePreflightInput {
@@ -104,6 +109,17 @@ export function buildCircleActivationPreflight(input: CirclePreflightInput): Cir
 
   if (input.runtime.factoryConfigured) findings.push(finding('FACTORY_CONFIGURATION', 'passed', 'Factory configuration', 'A network-specific factory address is configured for read-only inspection.', 'deployment'))
   else findings.push(finding('FACTORY_CONFIGURATION', 'unverified', 'Factory configuration', 'No trusted network-specific factory address is configured; onchain registration cannot be verified.', 'deployment'))
+  const factoryVariant = input.runtime.factoryVariant ?? (input.runtime.factoryConfigured ? 'legacy-v1' : 'unsupported')
+  if (factoryVariant === 'unsupported') findings.push(finding('FACTORY_VARIANT', 'blocked', 'Factory variant', 'The configured factory is unsupported or ambiguous. Select one explicitly versioned factory before any read-only integration.', 'deployment'))
+  else findings.push(finding('FACTORY_VARIANT', 'passed', 'Factory variant', factoryVariant === 'experimental-v2' ? 'The configured factory is the explicitly versioned experimental V2 release.' : 'The configured factory is the frozen legacy V1 release.', 'deployment'))
+  if (factoryVariant === 'experimental-v2') {
+    if (input.runtime.releaseManifestVersion !== APPROVED_V2_MANIFEST_VERSION) findings.push(finding('V2_RELEASE_MANIFEST', 'blocked', 'V2 release manifest', 'Experimental V2 requires the exact approved release manifest version; unknown versions are not trusted.', 'deployment'))
+    else findings.push(finding('V2_RELEASE_MANIFEST', 'passed', 'V2 release manifest', `Experimental V2 is pinned to ${APPROVED_V2_MANIFEST_VERSION}; this does not authorize deployment or financial writes.`, 'deployment'))
+  }
+  if (input.runtime.factoryAbiCompatible === false) findings.push(finding('FACTORY_ABI', 'blocked', 'Factory ABI compatibility', 'The configured factory ABI has not been verified against the selected factory variant.', 'contract'))
+  else if (factoryVariant !== 'unsupported') findings.push(finding('FACTORY_ABI', 'passed', 'Factory ABI compatibility', 'The selected read-only factory ABI matches its configured variant.', 'contract'))
+  const authorization = input.runtime.deploymentAuthorization ?? 'unverified'
+  findings.push(finding('DEPLOYMENT_AUTHORIZATION', authorization === 'read-only' ? 'passed' : 'unverified', 'Deployment authorization', authorization === 'read-only' ? 'The factory is authorized only for read-only inspection in this workspace.' : 'No deployment authorization is inferred from configuration or artifacts.', 'deployment'))
   if (input.runtime.currentVaultVerified) findings.push(finding('CURRENT_VAULT', 'passed', 'Current vault verification', 'A current vault has been independently verified against the configured factory.', 'contract'))
   else findings.push(finding('CURRENT_VAULT', 'unverified', 'Current vault verification', 'This draft has no independently verified current vault. Agreement readiness is not deployment or transaction history.', 'contract'))
   if (input.runtime.independentAuditApproved) findings.push(finding('AUDIT_GATE', 'passed', 'Independent approval', 'The independent activation approval gate is recorded as satisfied.', 'policy'))

@@ -26,7 +26,7 @@ export function CircleActivationPreflightPanel({ agreement, readiness, currentDr
     compatibility: agreement.compatibility,
     readiness,
     currentDraftVersion,
-    runtime: { chainId: CIRCLE_CHAIN_ID, usdcAddress: CIRCLE_USDC_ADDRESS, factoryConfigured: CIRCLE_CONFIG.readsEnabled, currentVaultVerified: false, independentAuditApproved: false, financialWritesEnabled: CIRCLE_CONFIG.financialWritesEnabled },
+    runtime: { chainId: CIRCLE_CHAIN_ID, usdcAddress: CIRCLE_USDC_ADDRESS, factoryConfigured: CIRCLE_CONFIG.readsEnabled, factoryVariant: CIRCLE_CONFIG.factoryVariant, releaseManifestVersion: CIRCLE_CONFIG.releaseManifestVersion, factoryAbiCompatible: CIRCLE_CONFIG.factoryAbiCompatible, deploymentAuthorization: CIRCLE_CONFIG.deploymentAuthorization, currentVaultVerified: false, independentAuditApproved: false, financialWritesEnabled: CIRCLE_CONFIG.financialWritesEnabled },
   })
   const config = agreement.compatibility.config
   const blocking = result.findings.filter((entry) => entry.status === 'blocked')
