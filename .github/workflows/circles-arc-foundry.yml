@@ -136,7 +136,7 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p evidence
-          arc-anvil --network arc --port 8547 > "$RUNNER_TEMP/arc-anvil.log" 2>&1 &
+          arc-anvil --network arc --chain-id 5042002 --port 8547 > "$RUNNER_TEMP/arc-anvil.log" 2>&1 &
           echo $! > "$RUNNER_TEMP/arc-anvil.pid"
           sed -E \
             -e 's/[Pp]rivate [Kk]eys?:.*/Private keys: [redacted]/' \
