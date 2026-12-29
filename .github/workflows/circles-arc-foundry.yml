@@ -1,0 +1,166 @@
+name: Circles Arc Foundry runtime verification
+
+on:
+  push:
+    branches:
+      - circles-phase2d-factory-size-remediation
+    paths:
+      - '.github/workflows/circles-arc-foundry.yml'
+      - '.bun-version'
+      - 'bun.lock'
+      - 'contracts/**'
+      - 'foundry.toml'
+      - 'scripts/circles-factory-v2-anvil-e2e.ts'
+      - 'server/**'
+      - 'docs/circles-phase2d-v2-release-manifest.json'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  arc-runtime:
+    if: github.ref == 'refs/heads/circles-phase2d-factory-size-remediation'
+    name: Arc Foundry V2 local lifecycle
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+
+    concurrency:
+      group: circles-arc-foundry-${{ github.ref }}
+      cancel-in-progress: true
+
+    env:
+      ARC_FOUNDRY_VERSION: v0.8.0-4
+      ARC_FOUNDRY_TARGET: x86_64-unknown-linux-gnu
+      CIRCLES_ANVIL_RPC: http://127.0.0.1:8547
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          submodules: recursive
+
+      - name: Set up Node and Bun
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version-file: .bun-version
+
+      - name: Install locked dependencies
+        run: bun install --frozen-lockfile
+
+      - name: Download and verify official Arc Foundry release
+        shell: bash
+        run: |
+          set -euo pipefail
+          base="https://github.com/circlefin/arc-foundry/releases/download/${ARC_FOUNDRY_VERSION}"
+          archive="arc-foundry-${ARC_FOUNDRY_VERSION}-${ARC_FOUNDRY_TARGET}.tar.gz"
+          mkdir -p "$RUNNER_TEMP/arc-foundry/bin" "$RUNNER_TEMP/arc-foundry/archive"
+          curl --fail --show-error --silent --location --proto '=https' --tlsv1.2 \
+            "$base/$archive" -o "$RUNNER_TEMP/arc-foundry/archive/$archive"
+          curl --fail --show-error --silent --location --proto '=https' --tlsv1.2 \
+            "$base/$archive.sha256" -o "$RUNNER_TEMP/arc-foundry/archive/$archive.sha256"
+          (
+            cd "$RUNNER_TEMP/arc-foundry/archive"
+            sha256sum -c "$archive.sha256"
+          )
+          tar -xzf "$RUNNER_TEMP/arc-foundry/archive/$archive" -C "$RUNNER_TEMP/arc-foundry/bin"
+          install -m 0755 "$RUNNER_TEMP/arc-foundry/bin/forge" "$RUNNER_TEMP/arc-foundry/bin/arc-forge"
+          install -m 0755 "$RUNNER_TEMP/arc-foundry/bin/cast" "$RUNNER_TEMP/arc-foundry/bin/arc-cast"
+          install -m 0755 "$RUNNER_TEMP/arc-foundry/bin/anvil" "$RUNNER_TEMP/arc-foundry/bin/arc-anvil"
+          echo "$RUNNER_TEMP/arc-foundry/bin" >> "$GITHUB_PATH"
+
+      - name: Verify Arc Foundry toolchain and network mode
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p evidence
+          {
+            arc-forge --version
+            arc-anvil --version
+            arc-cast --version
+            arc-forge config --json --network arc
+          } | tee evidence/toolchain-and-config.log
+
+      - name: Verify pinned Circle artifacts and release manifest
+        shell: bash
+        run: |
+          set -euo pipefail
+          bun -e '
+            import fs from "node:fs";
+            import { keccak256 } from "viem";
+            const manifest = JSON.parse(fs.readFileSync("docs/circles-phase2d-v2-release-manifest.json", "utf8"));
+            const files = {
+              CircleFactoryV2Experimental: "contracts/out/CircleFactoryV2Experimental.sol/CircleFactoryV2Experimental.json",
+              CircleVault: "contracts/out/CircleVault.sol/CircleVault.json",
+              CircleApprovalPolicy: "contracts/out/CircleApprovalPolicy.sol/CircleApprovalPolicy.json",
+            };
+            for (const [name, file] of Object.entries(files)) {
+              const artifact = JSON.parse(fs.readFileSync(file, "utf8"));
+              const expected = manifest.contracts[name];
+              const creation = artifact.bytecode.object;
+              const runtime = artifact.deployedBytecode.object;
+              if ((creation.length - 2) / 2 !== expected.creationBytes || (runtime.length - 2) / 2 !== expected.runtimeBytes || keccak256(creation).toLowerCase() !== expected.creationKeccak256.toLowerCase() || keccak256(runtime).toLowerCase() !== expected.runtimeKeccak256.toLowerCase()) throw new Error(`${name} release manifest mismatch`);
+            }
+            console.log("RELEASE_MANIFEST_HASHES_PASS");
+          ' | tee evidence/release-manifest.log
+
+      - name: Run V2 Foundry tests under Arc rules
+        shell: bash
+        run: |
+          set -euo pipefail
+          arc-forge test --network arc 2>&1 | tee evidence/arc-forge-test.log
+
+      - name: Start disposable Arc Anvil and verify runtime identity
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p evidence
+          arc-anvil --network arc --port 8547 > "$RUNNER_TEMP/arc-anvil.log" 2>&1 &
+          echo $! > "$RUNNER_TEMP/arc-anvil.pid"
+          for attempt in $(seq 1 60); do
+            if chain_id="$(arc-cast chain-id --rpc-url "$CIRCLES_ANVIL_RPC" 2>/dev/null)" && [ "$chain_id" = "5042002" ]; then
+              break
+            fi
+            if [ "$attempt" = 60 ]; then
+              echo "Arc Anvil did not expose chain ID 5042002" >&2
+              exit 1
+            fi
+            sleep 1
+          done
+          arc-cast rpc anvil_nodeInfo --rpc-url "$CIRCLES_ANVIL_RPC" | tee evidence/arc-node-info.json
+          jq -e '.network == "arc"' evidence/arc-node-info.json >/dev/null
+          accounts="$(arc-cast rpc eth_accounts --rpc-url "$CIRCLES_ANVIL_RPC")"
+          test "$(jq 'length' <<< "$accounts")" -ge 5
+
+      - name: Execute five-member V2 lifecycle, indexing, restart, and reorg checks
+        shell: bash
+        run: |
+          set -o pipefail
+          mkdir -p evidence
+          bun run scripts/circles-factory-v2-anvil-e2e.ts 2>&1 | tee "$RUNNER_TEMP/v2-e2e.raw"
+          status=${PIPESTATUS[0]}
+          sed -E 's#("database": ")[^"]+#\1[redacted]#g' "$RUNNER_TEMP/v2-e2e.raw" > evidence/arc-v2-e2e.json
+          rm -f "$RUNNER_TEMP/v2-e2e.raw"
+          exit "$status"
+
+      - name: Stop disposable Arc Anvil
+        if: always()
+        shell: bash
+        run: |
+          if [ -f "$RUNNER_TEMP/arc-anvil.pid" ]; then
+            kill "$(cat "$RUNNER_TEMP/arc-anvil.pid")" 2>/dev/null || true
+          fi
+
+      - name: Upload Arc evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: circles-arc-foundry-${{ github.run_id }}
+          path: evidence/
+          if-no-files-found: error
+          retention-days: 14
