@@ -90,7 +90,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          arc-forge build --network arc 2>&1 | tee evidence/arc-forge-build.log
+          arc-forge build 2>&1 | tee evidence/arc-forge-build.log
 
       - name: Verify pinned Circle artifacts and release manifest
         shell: bash
