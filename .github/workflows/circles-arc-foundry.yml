@@ -35,6 +35,7 @@ jobs:
       ARC_FOUNDRY_TARGET: x86_64-unknown-linux-gnu
       CIRCLES_ANVIL_RPC: http://127.0.0.1:8547
       CIRCLES_E2E_USDC_MODE: native
+      FOUNDRY_PROFILE: arc-ci
 
     steps:
       - name: Check out repository

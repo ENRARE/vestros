@@ -6,9 +6,9 @@ No public network, real USDC, production financial flag, frozen Circle contract,
 
 ## Invariant failure diagnosis
 
-The ten failures in Arc Foundry run [52552922015](https://github.com/ENRARE/vestros/actions/runs/52552922015) occurred before invariant calls. Arc Foundry's invariant executor uses the fixed raw-call caller `0x1804c8AB1F12E6bbf3894d4083f33e07309d1f38`, while Arc Node validates the block beneficiary before executing a transaction. The Arc Foundry `arc` configuration left the block coinbase at the zero address. Arc Node rejects that block beneficiary as `Blocked address`.
+The ten failures in Arc Foundry runs [52552922015](https://github.com/ENRARE/vestros/actions/runs/52552922015) and [52564891749](https://github.com/ENRARE/vestros/actions/runs/52564891749) occurred before invariant calls. Arc Foundry's invariant executor uses the fixed raw-call caller `0x1804c8AB1F12E6bbf3894d4083f33e07309d1f38`, while Arc Node validates the block beneficiary before executing a transaction. The Arc Foundry `arc` configuration left the block coinbase at the zero address. Arc Node rejects that block beneficiary as `Blocked address`.
 
-This is a Foundry/Arc block-beneficiary configuration incompatibility, not a CircleVault, Factory, accounting, or invariant assertion failure. The tests and invariants remain enabled. The workflow now supplies the disposable, non-blocklisted local account `0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266` with `--block-coinbase` for both the V2 gate and the full invariant gate.
+This is a Foundry/Arc block-beneficiary configuration incompatibility, not a CircleVault, Factory, accounting, or invariant assertion failure. The tests and invariants remain enabled. The workflow now selects the isolated `arc-ci` Foundry profile, which sets the disposable, non-blocklisted local account `0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266` as `block_coinbase`; the explicit CLI flag remains on both V2 and full invariant commands.
 
 ## Native USDC fixture
 
