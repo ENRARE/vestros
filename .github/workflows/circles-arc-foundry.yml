@@ -11,6 +11,7 @@ on:
       - 'contracts/**'
       - 'foundry.toml'
       - 'scripts/circles-factory-v2-anvil-e2e.ts'
+      - 'scripts/circles-factory-v2-arc-recovery-e2e.ts'
       - 'server/**'
       - 'docs/circles-phase2d-v2-release-manifest.json'
   workflow_dispatch:
@@ -33,6 +34,7 @@ jobs:
       ARC_FOUNDRY_VERSION: v0.8.0-4
       ARC_FOUNDRY_TARGET: x86_64-unknown-linux-gnu
       CIRCLES_ANVIL_RPC: http://127.0.0.1:8547
+      CIRCLES_E2E_USDC_MODE: native
 
     steps:
       - name: Check out repository
@@ -40,6 +42,10 @@ jobs:
         with:
           fetch-depth: 0
           submodules: recursive
+
+      - name: Assert tested commit identity
+        shell: bash
+        run: test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
 
       - name: Set up Node and Bun
         uses: actions/setup-node@v4
@@ -119,17 +125,14 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          arc-forge test --network arc --match-path contracts/test/CircleFactoryV2Experimental.t.sol 2>&1 | tee evidence/arc-forge-v2-test.log
+          arc-forge test --network arc --block-coinbase 0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266 --match-path contracts/test/CircleFactoryV2Experimental.t.sol 2>&1 | tee evidence/arc-forge-v2-test.log
 
-      - name: Record full Arc Foundry suite compatibility diagnostic
-        continue-on-error: true
+      - name: Run full Arc Foundry tests and invariants
         shell: bash
         run: |
-          set +e
-          arc-forge test --network arc 2>&1 | tee evidence/arc-forge-full-test.log
-          status=${PIPESTATUS[0]}
-          echo "ARC_FORGE_FULL_TEST_EXIT=$status" | tee evidence/arc-forge-full-test-exit.log
-          exit "$status"
+          set -euo pipefail
+          arc-forge test --network arc --block-coinbase 0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266 2>&1 | tee evidence/arc-forge-full-test.log
+          echo "ARC_FORGE_FULL_TEST_EXIT=0" | tee evidence/arc-forge-full-test-exit.log
 
       - name: Start disposable Arc Anvil and verify runtime identity
         shell: bash
@@ -170,6 +173,17 @@ jobs:
           status=${PIPESTATUS[0]}
           sed -E 's#("database": ")[^"]+#\1[redacted]#g' "$RUNNER_TEMP/v2-e2e.raw" > evidence/arc-v2-e2e.json
           rm -f "$RUNNER_TEMP/v2-e2e.raw"
+          exit "$status"
+
+      - name: Execute Arc native USDC recovery and refund checks
+        shell: bash
+        run: |
+          set -o pipefail
+          mkdir -p evidence
+          bun run scripts/circles-factory-v2-arc-recovery-e2e.ts 2>&1 | tee "$RUNNER_TEMP/recovery-e2e.raw"
+          status=${PIPESTATUS[0]}
+          sed -E 's#("database": ")[^" ]+#\1[redacted]#g' "$RUNNER_TEMP/recovery-e2e.raw" > evidence/arc-recovery-e2e.json
+          rm -f "$RUNNER_TEMP/recovery-e2e.raw"
           exit "$status"
 
       - name: Stop disposable Arc Anvil

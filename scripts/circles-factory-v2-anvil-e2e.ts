@@ -17,6 +17,8 @@ import {
 const RPC_URL = process.env.CIRCLES_ANVIL_RPC ?? 'http://127.0.0.1:8547'
 const CHAIN_ID = 5042002
 const USDC = '0x3600000000000000000000000000000000000000' as Address
+const USDC_NATIVE_SCALE = 1_000_000_000_000n
+const USDC_MODE = process.env.CIRCLES_E2E_USDC_MODE ?? 'native'
 const chain: Chain = {
   id: CHAIN_ID,
   name: 'Local Arc-compatible Anvil',
@@ -43,10 +45,22 @@ const configTypes = [{ type: 'tuple', components: [
   { name: 'roundRecipients', type: 'address[]' }, { name: 'roundPayouts', type: 'uint128[]' }, { name: 'proposalLifetime', type: 'uint48' }, { name: 'termsHash', type: 'bytes32' },
 ] }] as const
 
+const nativeTokenAbi = [
+  { type: 'function', name: 'decimals', stateMutability: 'view', inputs: [], outputs: [{ type: 'uint8' }] },
+  { type: 'function', name: 'balanceOf', stateMutability: 'view', inputs: [{ name: 'account', type: 'address' }], outputs: [{ type: 'uint256' }] },
+  { type: 'function', name: 'approve', stateMutability: 'nonpayable', inputs: [{ name: 'spender', type: 'address' }, { name: 'amount', type: 'uint256' }], outputs: [{ type: 'bool' }] },
+] as const
+
+async function gasPaid(publicClient: any, receipt: any) {
+  const gasPrice = receipt.effectiveGasPrice ?? (await publicClient.getTransaction({ hash: receipt.transactionHash })).gasPrice ?? 0n
+  return receipt.gasUsed * gasPrice
+}
+
 async function main() {
   const publicClient = createPublicClient({ chain, transport: http(RPC_URL), cacheTime: 0 })
   const rpcAccounts = await publicClient.request({ method: 'eth_accounts' } as never) as Address[]
-  check(rpcAccounts.length >= 5, 'Anvil must expose five accounts')
+  check(USDC_MODE === 'native' || USDC_MODE === 'mock', 'CIRCLES_E2E_USDC_MODE must be native or mock')
+  check(rpcAccounts.length >= (USDC_MODE === 'native' ? 6 : 5), 'Anvil must expose the required test accounts')
   const wallets = rpcAccounts.slice(0, 5).map((account) => createWalletClient({ account, chain, transport: http(RPC_URL) }))
   const accounts = wallets.map((wallet) => wallet.account!.address)
   check(await publicClient.getChainId() === CHAIN_ID, 'chain ID must match Arc Testnet guard')
@@ -55,14 +69,46 @@ async function main() {
   const factoryArtifact = artifact('CircleFactoryV2Experimental.sol', 'CircleFactoryV2Experimental')
   const vaultArtifact = artifact('CircleVault.sol', 'CircleVault')
   const policyArtifact = artifact('CircleApprovalPolicy.sol', 'CircleApprovalPolicy')
-  await publicClient.request({ method: 'anvil_setCode', params: [USDC, tokenArtifact.deployedBytecode.object] } as never)
-  const tokenAbi = tokenArtifact.abi
+  const tokenAbi = USDC_MODE === 'native' ? nativeTokenAbi : tokenArtifact.abi
+  if (USDC_MODE === 'native') {
+    check(await publicClient.getBytecode({ address: USDC }), 'Arc native USDC proxy must have runtime code')
+    check(await publicClient.readContract({ address: USDC, abi: tokenAbi, functionName: 'decimals' } as never) === 6, 'Arc native USDC must expose six ERC20 decimals')
+  }
   const owner = wallets[0]
   const mint = async (address: Address, amount: bigint) => {
+    check(USDC_MODE === 'mock', 'mint is only valid for the explicit mock control fixture')
     const hash = await owner.writeContract({ address: USDC, abi: tokenAbi, functionName: 'mint', args: [address, amount] } as never)
     await publicClient.waitForTransactionReceipt({ hash })
   }
-  for (const account of accounts) await mint(account, 10_000_000n)
+  if (USDC_MODE === 'mock') {
+    for (const account of accounts) await mint(account, 10_000_000n)
+  }
+  const balance = async (address: Address) => ({
+    native: await publicClient.getBalance({ address }),
+    token: await publicClient.readContract({ address: USDC, abi: tokenAbi, functionName: 'balanceOf', args: [address] } as never) as bigint,
+  })
+  const accounting = {
+    mode: USDC_MODE,
+    nativeDecimals: 18,
+    tokenDecimals: 6,
+    nativeScale: USDC_NATIVE_SCALE.toString(),
+    gasPaidNative: 0n,
+    contributions: [] as Array<Record<string, string>>,
+  }
+  if (USDC_MODE === 'native') {
+    const untouched = await balance(accounts[5])
+    check(untouched.token === untouched.native / USDC_NATIVE_SCALE, 'Arc native/ERC20 shared balance must use 10^12 scaling')
+    await publicClient.request({ method: 'anvil_setBalance', params: [accounts[5], '0x112210f4768db400'] } as never)
+    const subunit = await balance(accounts[5])
+    check(subunit.native % USDC_NATIVE_SCALE !== 0n, 'subunit fixture must leave a native remainder')
+    check(subunit.token === subunit.native / USDC_NATIVE_SCALE, 'ERC20 balance must truncate native subunits at six decimals')
+    accounting.sharedBalance = true
+    accounting.untouchedAccount = { native: untouched.native.toString(), token: untouched.token.toString() }
+    accounting.subunitTruncation = { native: subunit.native.toString(), token: subunit.token.toString(), remainder: (subunit.native % USDC_NATIVE_SCALE).toString() }
+  } else {
+    accounting.sharedBalance = false
+    accounting.controlFixture = 'MockERC20 via anvil_setCode; not Arc accounting evidence'
+  }
 
   const factoryHash = await owner.deployContract({ abi: factoryArtifact.abi, bytecode: factoryArtifact.bytecode.object as Hex, args: [USDC] } as never)
   const factoryReceipt = await publicClient.waitForTransactionReceipt({ hash: factoryHash })
@@ -91,6 +137,8 @@ async function main() {
   const vaultAbi = vaultArtifact.abi
   const policy = await publicClient.readContract({ address: vault, abi: vaultAbi, functionName: 'policy' } as never) as Address
 
+  const vaultBeforeFunding = await balance(vault)
+
   for (const account of members) {
     const wallet = wallets[accounts.indexOf(account)]
     const hash = await wallet.writeContract({ address: vault, abi: vaultAbi, functionName: 'acceptTerms', args: [termsHash] } as never)
@@ -99,9 +147,20 @@ async function main() {
   await publicClient.waitForTransactionReceipt({ hash: await owner.writeContract({ address: vault, abi: vaultAbi, functionName: 'activate' } as never) })
   for (const account of members) {
     const wallet = wallets[accounts.indexOf(account)]
-    await publicClient.waitForTransactionReceipt({ hash: await wallet.writeContract({ address: USDC, abi: tokenAbi, functionName: 'approve', args: [vault, 1_000_000n] } as never) })
-    await publicClient.waitForTransactionReceipt({ hash: await wallet.writeContract({ address: vault, abi: vaultAbi, functionName: 'contribute', args: [0n, 1_000_000n] } as never) })
+    const approvalReceipt = await publicClient.waitForTransactionReceipt({ hash: await wallet.writeContract({ address: USDC, abi: tokenAbi, functionName: 'approve', args: [vault, 1_000_000n] } as never) })
+    const before = await balance(account)
+    const contributionReceipt = await publicClient.waitForTransactionReceipt({ hash: await wallet.writeContract({ address: vault, abi: vaultAbi, functionName: 'contribute', args: [0n, 1_000_000n] } as never) })
+    const after = await balance(account)
+    accounting.gasPaidNative += await gasPaid(publicClient, approvalReceipt)
+    accounting.gasPaidNative += await gasPaid(publicClient, contributionReceipt)
+    accounting.contributions.push({ account, tokenBefore: before.token.toString(), tokenAfter: after.token.toString(), nativeBefore: before.native.toString(), nativeAfter: after.native.toString(), gasPaid: (await gasPaid(publicClient, contributionReceipt)).toString() })
+    const vaultBalance = await balance(vault)
+    if (USDC_MODE === 'native') check(vaultBalance.token === vaultBalance.native / USDC_NATIVE_SCALE, 'vault native/ERC20 balances must remain equivalent after contribution')
   }
+  const vaultFunded = await balance(vault)
+  check(vaultFunded.token === 5_000_000n, 'five contributions must fund five million token units')
+  if (USDC_MODE === 'native') check(vaultFunded.native === vaultFunded.token * USDC_NATIVE_SCALE, 'vault native balance must equal ERC20 balance at 10^12 scale')
+  check(vaultBeforeFunding.token === 0n, 'vault must start empty')
   const policyAbi = policyArtifact.abi
   const pauseProposalReceipt = await publicClient.waitForTransactionReceipt({ hash: await owner.writeContract({ address: policy, abi: policyAbi, functionName: 'proposePause', args: [true] } as never) })
   const pauseProposal = parseEventLogs({ abi: policyAbi, logs: pauseProposalReceipt.logs }).find((entry) => entry.eventName === 'GovernanceProposalProposed') as { args: { proposalId: Hex } }
@@ -125,6 +184,9 @@ async function main() {
   }
   const payoutReceipt = await publicClient.waitForTransactionReceipt({ hash: await owner.writeContract({ address: vault, abi: vaultAbi, functionName: 'executePayout', args: [proposal.args.proposalId] } as never) })
   check(payoutReceipt.status === 'success', '3-of-5 payout must execute')
+  accounting.gasPaidNative += await gasPaid(publicClient, payoutReceipt)
+  const vaultAfterPayout = await balance(vault)
+  check(vaultAfterPayout.token === 0n && (USDC_MODE === 'mock' || vaultAfterPayout.native === 0n), 'payout must empty the funded vault without double counting')
 
   const dbPath = path.join(tmpdir(), `vestros-circles-factory-v2-${Date.now()}.sqlite`)
   process.env.GRANTHUB_DB_PATH = dbPath
@@ -198,6 +260,7 @@ async function main() {
     reorg: { replaced: true, orphanedExcluded: true },
     api: { json: true, onchainEvents: true },
     database: dbPath,
+    accounting: { ...accounting, gasPaidNative: accounting.gasPaidNative.toString(), subunitTruncation: accounting.subunitTruncation ?? 'not applicable to mock control' },
   }, null, 2))
   process.exit(0)
 }
