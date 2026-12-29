@@ -86,6 +86,12 @@ jobs:
             arc-forge config --json --network arc
           } | tee evidence/toolchain-and-config.log
 
+      - name: Build pinned Circle artifacts under Arc rules
+        shell: bash
+        run: |
+          set -euo pipefail
+          arc-forge build --network arc 2>&1 | tee evidence/arc-forge-build.log
+
       - name: Verify pinned Circle artifacts and release manifest
         shell: bash
         run: |
