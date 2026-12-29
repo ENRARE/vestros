@@ -138,12 +138,20 @@ jobs:
           mkdir -p evidence
           arc-anvil --network arc --port 8547 > "$RUNNER_TEMP/arc-anvil.log" 2>&1 &
           echo $! > "$RUNNER_TEMP/arc-anvil.pid"
+          sed -E \
+            -e 's/[Pp]rivate [Kk]eys?:.*/Private keys: [redacted]/' \
+            -e 's/(0x[0-9a-fA-F]{64})/[redacted]/g' \
+            "$RUNNER_TEMP/arc-anvil.log" > evidence/arc-anvil-startup.log
           for attempt in $(seq 1 60); do
             if chain_id="$(arc-cast chain-id --rpc-url "$CIRCLES_ANVIL_RPC" 2>/dev/null)" && [ "$chain_id" = "5042002" ]; then
               break
             fi
             if [ "$attempt" = 60 ]; then
               echo "Arc Anvil did not expose chain ID 5042002" >&2
+              sed -E \
+                -e 's/[Pp]rivate [Kk]eys?:.*/Private keys: [redacted]/' \
+                -e 's/(0x[0-9a-fA-F]{64})/[redacted]/g' \
+                "$RUNNER_TEMP/arc-anvil.log" | tee evidence/arc-anvil-startup.log >&2
               exit 1
             fi
             sleep 1
