@@ -34,6 +34,13 @@ function check(value: unknown, message: string): asserts value {
   if (!value) throw new Error(`CircleFactoryV2 Anvil E2E assertion failed: ${message}`)
 }
 
+export function selectFixtureAccounts(rpcAccounts: Address[], usdcMode: string) {
+  check(usdcMode === 'native' || usdcMode === 'mock', 'CIRCLES_E2E_USDC_MODE must be native or mock')
+  const requiredAccountCount = usdcMode === 'native' ? 6 : 5
+  check(rpcAccounts.length >= requiredAccountCount, `Anvil must expose at least ${requiredAccountCount} test accounts; found ${rpcAccounts.length}`)
+  return rpcAccounts.slice(0, requiredAccountCount)
+}
+
 function byteLength(value: string) {
   return (value.length - 2) / 2
 }
@@ -59,9 +66,7 @@ async function gasPaid(publicClient: any, receipt: any) {
 async function main() {
   const publicClient = createPublicClient({ chain, transport: http(RPC_URL), cacheTime: 0 })
   const rpcAccounts = await publicClient.request({ method: 'eth_accounts' } as never) as Address[]
-  check(USDC_MODE === 'native' || USDC_MODE === 'mock', 'CIRCLES_E2E_USDC_MODE must be native or mock')
-  check(rpcAccounts.length >= (USDC_MODE === 'native' ? 6 : 5), 'Anvil must expose the required test accounts')
-  const wallets = rpcAccounts.slice(0, 5).map((account) => createWalletClient({ account, chain, transport: http(RPC_URL) }))
+  const wallets = selectFixtureAccounts(rpcAccounts, USDC_MODE).map((account) => createWalletClient({ account, chain, transport: http(RPC_URL) }))
   const accounts = wallets.map((wallet) => wallet.account!.address)
   check(await publicClient.getChainId() === CHAIN_ID, 'chain ID must match Arc Testnet guard')
 
@@ -96,10 +101,12 @@ async function main() {
     contributions: [] as Array<Record<string, string>>,
   }
   if (USDC_MODE === 'native') {
-    const untouched = await balance(accounts[5])
+    const untouchedAccount = accounts[5]
+    check(untouchedAccount, 'native accounting fixture requires a sixth untouched account')
+    const untouched = await balance(untouchedAccount)
     check(untouched.token === untouched.native / USDC_NATIVE_SCALE, 'Arc native/ERC20 shared balance must use 10^12 scaling')
-    await publicClient.request({ method: 'anvil_setBalance', params: [accounts[5], '0x112210f4768db400'] } as never)
-    const subunit = await balance(accounts[5])
+    await publicClient.request({ method: 'anvil_setBalance', params: [untouchedAccount, '0x112210f4768db400'] } as never)
+    const subunit = await balance(untouchedAccount)
     check(subunit.native % USDC_NATIVE_SCALE !== 0n, 'subunit fixture must leave a native remainder')
     check(subunit.token === subunit.native / USDC_NATIVE_SCALE, 'ERC20 balance must truncate native subunits at six decimals')
     accounting.sharedBalance = true
@@ -265,4 +272,4 @@ async function main() {
   process.exit(0)
 }
 
-await main()
+if (import.meta.main) await main()
