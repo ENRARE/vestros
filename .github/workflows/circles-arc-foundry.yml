@@ -10,6 +10,7 @@ on:
       - 'bun.lock'
       - 'contracts/**'
       - 'foundry.toml'
+      - 'scripts/ci/**'
       - 'scripts/circles-factory-v2-anvil-e2e.ts'
       - 'scripts/circles-factory-v2-arc-recovery-e2e.ts'
       - 'server/**'
@@ -20,14 +21,24 @@ permissions:
   contents: read
 
 jobs:
-  arc-runtime:
+  arc-gate:
     if: github.ref == 'refs/heads/circles-phase2d-factory-size-remediation'
-    name: Arc Foundry V2 local lifecycle
+    name: Arc Foundry ${{ matrix.gate }}
     runs-on: ubuntu-24.04
     timeout-minutes: 60
 
+    strategy:
+      fail-fast: false
+      matrix:
+        gate:
+          - v2-security
+          - invariant-compatibility
+          - native-accounting
+          - recovery-refunds
+          - lifecycle-indexing-api
+
     concurrency:
-      group: circles-arc-foundry-${{ github.ref }}
+      group: circles-arc-foundry-${{ github.ref }}-${{ matrix.gate }}
       cancel-in-progress: true
 
     env:
@@ -36,6 +47,7 @@ jobs:
       CIRCLES_ANVIL_RPC: http://127.0.0.1:8547
       CIRCLES_E2E_USDC_MODE: native
       FOUNDRY_PROFILE: arc-ci
+      ARC_BLOCK_COINBASE: 0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266
 
     steps:
       - name: Check out repository
@@ -87,6 +99,7 @@ jobs:
           set -euo pipefail
           mkdir -p evidence
           {
+            echo "GATE=${{ matrix.gate }}"
             arc-forge --version
             arc-anvil --version
             arc-cast --version
@@ -122,20 +135,53 @@ jobs:
             console.log("RELEASE_MANIFEST_HASHES_PASS");
           ' | tee evidence/release-manifest.log
 
-      - name: Run V2 Foundry tests under Arc rules
+      - name: Run V2 contract and security gate
+        if: matrix.gate == 'v2-security'
         shell: bash
         run: |
           set -euo pipefail
-          arc-forge test --network arc --block-coinbase 0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266 --match-path contracts/test/CircleFactoryV2Experimental.t.sol 2>&1 | tee evidence/arc-forge-v2-test.log
+          arc-forge test --network arc --block-coinbase "$ARC_BLOCK_COINBASE" --match-path contracts/test/CircleFactoryV2Experimental.t.sol 2>&1 | tee evidence/arc-forge-v2-test.log
 
-      - name: Run full Arc Foundry tests and invariants
+      - name: Run minimal Arc invariant reproducer
+        if: matrix.gate == 'invariant-compatibility'
         shell: bash
         run: |
-          set -euo pipefail
-          arc-forge test --network arc --block-coinbase 0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266 2>&1 | tee evidence/arc-forge-full-test.log
-          echo "ARC_FORGE_FULL_TEST_EXIT=0" | tee evidence/arc-forge-full-test-exit.log
+          set +e
+          arc-forge test --network arc --block-coinbase "$ARC_BLOCK_COINBASE" \
+            --match-path contracts/test/ArcInvariantReproducer.t.sol \
+            --match-test test_ordinary_handler_call_executes -vvvv 2>&1 | tee evidence/arc-invariant-probe-unit.log
+          unit_status=${PIPESTATUS[0]}
+          arc-forge test --network arc --block-coinbase "$ARC_BLOCK_COINBASE" \
+            --match-path contracts/test/ArcInvariantReproducer.t.sol \
+            --match-test invariant_ -vvvv 2>&1 | tee evidence/arc-invariant-probe-invariant.log
+          invariant_status=${PIPESTATUS[0]}
+          arc-forge test --network arc --block-coinbase "$ARC_BLOCK_COINBASE" \
+            --sender 0x1111111111111111111111111111111111111111 \
+            --match-path contracts/test/ArcInvariantReproducer.t.sol \
+            --match-test invariant_ -vvvv 2>&1 | tee evidence/arc-invariant-probe-explicit-sender.log
+          explicit_sender_status=${PIPESTATUS[0]}
+          {
+            echo "ARC_INVARIANT_PROBE_UNIT_EXIT=$unit_status"
+            echo "ARC_INVARIANT_PROBE_INVARIANT_EXIT=$invariant_status"
+            echo "ARC_INVARIANT_PROBE_EXPLICIT_SENDER_EXIT=$explicit_sender_status"
+          } | tee evidence/arc-invariant-probe-exit.log
+          if [ "$unit_status" -ne 0 ] || [ "$invariant_status" -ne 0 ] || [ "$explicit_sender_status" -ne 0 ]; then
+            exit 1
+          fi
+
+      - name: Run mandatory Arc invariants
+        if: matrix.gate == 'invariant-compatibility'
+        shell: bash
+        run: |
+          set +e
+          arc-forge test --network arc --block-coinbase "$ARC_BLOCK_COINBASE" \
+            --match-test invariant_ 2>&1 | tee evidence/arc-forge-invariants.log
+          status=${PIPESTATUS[0]}
+          echo "ARC_FORGE_INVARIANTS_EXIT=$status" | tee evidence/arc-forge-invariants-exit.log
+          exit "$status"
 
       - name: Start disposable Arc Anvil and verify runtime identity
+        if: matrix.gate == 'native-accounting' || matrix.gate == 'recovery-refunds' || matrix.gate == 'lifecycle-indexing-api'
         shell: bash
         run: |
           set -euo pipefail
@@ -163,32 +209,46 @@ jobs:
           arc-cast rpc anvil_nodeInfo --rpc-url "$CIRCLES_ANVIL_RPC" | tee evidence/arc-node-info.json
           jq -e '.network == "arc"' evidence/arc-node-info.json >/dev/null
           accounts="$(arc-cast rpc eth_accounts --rpc-url "$CIRCLES_ANVIL_RPC")"
-          test "$(jq 'length' <<< "$accounts")" -ge 5
+          test "$(jq 'length' <<< "$accounts")" -ge 6
 
-      - name: Execute five-member V2 lifecycle, indexing, restart, and reorg checks
+      - name: Execute independent Arc-native accounting fixture
+        if: matrix.gate == 'native-accounting'
         shell: bash
         run: |
           set -o pipefail
-          mkdir -p evidence
-          bun run scripts/circles-factory-v2-anvil-e2e.ts 2>&1 | tee "$RUNNER_TEMP/v2-e2e.raw"
+          bun run scripts/circles-factory-v2-anvil-e2e.ts 2>&1 | tee "$RUNNER_TEMP/native-accounting.raw"
           status=${PIPESTATUS[0]}
-          sed -E 's#("database": ")[^"]+#\1[redacted]#g' "$RUNNER_TEMP/v2-e2e.raw" > evidence/arc-v2-e2e.json
-          rm -f "$RUNNER_TEMP/v2-e2e.raw"
+          sed -E 's#("database": ")[^" ]+#\1[redacted]#g' "$RUNNER_TEMP/native-accounting.raw" > evidence/arc-native-accounting-e2e.json
+          rm -f "$RUNNER_TEMP/native-accounting.raw"
+          echo "ARC_NATIVE_ACCOUNTING_EXIT=$status" | tee evidence/arc-native-accounting-exit.log
           exit "$status"
 
-      - name: Execute Arc native USDC recovery and refund checks
+      - name: Execute independent Arc recovery and refund fixture
+        if: matrix.gate == 'recovery-refunds'
         shell: bash
         run: |
           set -o pipefail
-          mkdir -p evidence
           bun run scripts/circles-factory-v2-arc-recovery-e2e.ts 2>&1 | tee "$RUNNER_TEMP/recovery-e2e.raw"
           status=${PIPESTATUS[0]}
           sed -E 's#("database": ")[^" ]+#\1[redacted]#g' "$RUNNER_TEMP/recovery-e2e.raw" > evidence/arc-recovery-e2e.json
           rm -f "$RUNNER_TEMP/recovery-e2e.raw"
+          echo "ARC_RECOVERY_REFUNDS_EXIT=$status" | tee evidence/arc-recovery-refunds-exit.log
+          exit "$status"
+
+      - name: Execute lifecycle, event indexing, restart, reorg, and API fixture
+        if: matrix.gate == 'lifecycle-indexing-api'
+        shell: bash
+        run: |
+          set -o pipefail
+          bun run scripts/circles-factory-v2-anvil-e2e.ts 2>&1 | tee "$RUNNER_TEMP/lifecycle-e2e.raw"
+          status=${PIPESTATUS[0]}
+          sed -E 's#("database": ")[^" ]+#\1[redacted]#g' "$RUNNER_TEMP/lifecycle-e2e.raw" > evidence/arc-lifecycle-indexing-api.json
+          rm -f "$RUNNER_TEMP/lifecycle-e2e.raw"
+          echo "ARC_LIFECYCLE_INDEXING_API_EXIT=$status" | tee evidence/arc-lifecycle-indexing-api-exit.log
           exit "$status"
 
       - name: Stop disposable Arc Anvil
-        if: always()
+        if: always() && (matrix.gate == 'native-accounting' || matrix.gate == 'recovery-refunds' || matrix.gate == 'lifecycle-indexing-api')
         shell: bash
         run: |
           if [ -f "$RUNNER_TEMP/arc-anvil.pid" ]; then
@@ -199,7 +259,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: circles-arc-foundry-${{ github.run_id }}
+          name: circles-arc-foundry-${{ matrix.gate }}-${{ github.run_id }}
           path: evidence/
           if-no-files-found: error
           retention-days: 14
