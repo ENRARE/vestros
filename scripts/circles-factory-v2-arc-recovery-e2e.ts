@@ -47,6 +47,7 @@ function check(value: unknown, message: string): asserts value {
 }
 
 let gasPaidNative = 0n
+const timestampEvidence: Array<Record<string, string | number>> = []
 
 async function expectRevert(action: () => Promise<unknown>, label: string) {
   try {
@@ -57,9 +58,25 @@ async function expectRevert(action: () => Promise<unknown>, label: string) {
   throw new Error(`Expected revert: ${label}`)
 }
 
-async function advance(publicClient: any, seconds: number) {
-  await publicClient.request({ method: 'evm_increaseTime', params: [seconds] } as never)
+async function latestTimestamp(publicClient: any) {
+  const block = await publicClient.getBlock({ blockTag: 'latest' })
+  return BigInt(block.timestamp)
+}
+
+async function mineAt(publicClient: any, targetTimestamp: bigint, label: string) {
+  const before = await latestTimestamp(publicClient)
+  check(targetTimestamp > before, `${label}: requested timestamp must be after the current block`)
+  await publicClient.request({ method: 'evm_setNextBlockTimestamp', params: [Number(targetTimestamp)] } as never)
   await publicClient.request({ method: 'evm_mine', params: [] } as never)
+  const after = await latestTimestamp(publicClient)
+  check(after >= targetTimestamp, `${label}: mined timestamp must reach the requested timestamp`)
+  timestampEvidence.push({ label, before: before.toString(), requested: targetTimestamp.toString(), after: after.toString() })
+  return after
+}
+
+async function advance(publicClient: any, seconds: number, label: string) {
+  const before = await latestTimestamp(publicClient)
+  return mineAt(publicClient, before + BigInt(seconds), label)
 }
 
 async function wait(publicClient: any, hash: Hex) {
@@ -147,12 +164,54 @@ async function main() {
   const results: Record<string, unknown> = {}
   let lastRecoveryVault: Address = factory
 
+  // Contribution timing regression: the contract permits the exact deadline and rejects only after it.
+  {
+    const circle = await createCircle(publicClient, owner, wallets, factory, factoryArtifact.abi, vaultArtifact, members, members[1])
+    const preDeadlineMember = members[0]
+    const boundaryMember = members[1]
+    await wait(publicClient, await wallets[0].writeContract({ address: USDC, abi: tokenAbi, functionName: 'approve', args: [circle.vault, 1_000_000n] } as never))
+    await wait(publicClient, await wallets[1].writeContract({ address: USDC, abi: tokenAbi, functionName: 'approve', args: [circle.vault, 1_000_000n] } as never))
+    const beforePreDeadline = await mineAt(publicClient, circle.deadlines.contribution - 1n, 'pre-deadline contribution')
+    check(beforePreDeadline < circle.deadlines.contribution, 'pre-deadline contribution must be mined before the deadline')
+    const preDeadlineTokenBefore = await publicClient.readContract({ address: USDC, abi: tokenAbi, functionName: 'balanceOf', args: [preDeadlineMember] } as never) as bigint
+    const preDeadlineReceipt = await wait(publicClient, await wallets[0].writeContract({ address: circle.vault, abi: circle.vaultAbi, functionName: 'contribute', args: [0n, 1_000_000n] } as never))
+    check(Boolean(parseEventLogs({ abi: circle.vaultAbi, logs: preDeadlineReceipt.logs }).find((entry) => entry.eventName === 'ContributionReceived')), 'pre-deadline contribution must emit ContributionReceived')
+    const preDeadlineTokenAfter = await publicClient.readContract({ address: USDC, abi: tokenAbi, functionName: 'balanceOf', args: [preDeadlineMember] } as never) as bigint
+    const preDeadlineRecorded = await publicClient.readContract({ address: circle.vault, abi: circle.vaultAbi, functionName: 'contributedByMember', args: [0n, preDeadlineMember] } as never) as bigint
+    check(preDeadlineTokenBefore - preDeadlineTokenAfter === 1_000_000n, 'pre-deadline contribution must transfer one contribution')
+    check(preDeadlineRecorded === 1_000_000n, 'pre-deadline contribution must be recorded')
+    const atDeadline = await mineAt(publicClient, circle.deadlines.contribution, 'exact contribution deadline')
+    check(atDeadline === circle.deadlines.contribution, 'exact contribution deadline must be mineable')
+    const tokenBefore = await publicClient.readContract({ address: USDC, abi: tokenAbi, functionName: 'balanceOf', args: [boundaryMember] } as never) as bigint
+    const receipt = await wait(publicClient, await wallets[1].writeContract({ address: circle.vault, abi: circle.vaultAbi, functionName: 'contribute', args: [0n, 1_000_000n] } as never))
+    const contributionEvent = parseEventLogs({ abi: circle.vaultAbi, logs: receipt.logs }).find((entry) => entry.eventName === 'ContributionReceived')
+    check(Boolean(contributionEvent), 'exact-deadline contribution must emit ContributionReceived')
+    const tokenAfter = await publicClient.readContract({ address: USDC, abi: tokenAbi, functionName: 'balanceOf', args: [boundaryMember] } as never) as bigint
+    const recorded = await publicClient.readContract({ address: circle.vault, abi: circle.vaultAbi, functionName: 'contributedByMember', args: [0n, boundaryMember] } as never) as bigint
+    check(tokenBefore - tokenAfter === 1_000_000n, 'exact-deadline contribution must transfer one contribution')
+    check(recorded === 1_000_000n, 'exact-deadline contribution must be recorded')
+    results.contributionTiming = { preDeadlineAccepted: true, exactDeadlineAccepted: true, contribution: 2_000_000, event: 'ContributionReceived' }
+  }
+
   // Underfunded recovery, contribution deadline enforcement, and late transaction rejection.
   {
     const circle = await createCircle(publicClient, owner, wallets, factory, factoryArtifact.abi, vaultArtifact, members, members[1])
     lastRecoveryVault = circle.vault
-    await advance(publicClient, 601)
+    const beforeLateContribution = await latestTimestamp(publicClient)
+    const lateContributionTimestamp = await mineAt(publicClient, circle.deadlines.contribution + 1n, 'underfunded late-contribution boundary')
+    check(lateContributionTimestamp > circle.deadlines.contribution, 'late contribution must be attempted after the deadline')
+    check(lateContributionTimestamp > beforeLateContribution, 'late-contribution timestamp must advance')
+    const rejectedMember = members[0]
+    const rejectedMemberTokenBefore = await publicClient.readContract({ address: USDC, abi: tokenAbi, functionName: 'balanceOf', args: [rejectedMember] } as never) as bigint
+    const rejectedMemberContributionBefore = await publicClient.readContract({ address: circle.vault, abi: circle.vaultAbi, functionName: 'contributedByMember', args: [0n, rejectedMember] } as never) as bigint
+    const escrowBeforeRejectedContribution = await publicClient.readContract({ address: circle.vault, abi: circle.vaultAbi, functionName: 'totalEscrowed' } as never) as bigint
     await expectRevert(() => wallets[0].writeContract({ address: circle.vault, abi: circle.vaultAbi, functionName: 'contribute', args: [0n, 1_000_000n] } as never), 'late contribution')
+    const rejectedMemberTokenAfter = await publicClient.readContract({ address: USDC, abi: tokenAbi, functionName: 'balanceOf', args: [rejectedMember] } as never) as bigint
+    const rejectedMemberContributionAfter = await publicClient.readContract({ address: circle.vault, abi: circle.vaultAbi, functionName: 'contributedByMember', args: [0n, rejectedMember] } as never) as bigint
+    const escrowAfterRejectedContribution = await publicClient.readContract({ address: circle.vault, abi: circle.vaultAbi, functionName: 'totalEscrowed' } as never) as bigint
+    check(rejectedMemberTokenAfter === rejectedMemberTokenBefore, 'late contribution must not change the contributor token balance')
+    check(rejectedMemberContributionAfter === rejectedMemberContributionBefore, 'late contribution must not create a contribution record')
+    check(escrowAfterRejectedContribution === escrowBeforeRejectedContribution, 'late contribution must not change escrow')
     await wait(publicClient, await wallets[5].writeContract({ address: circle.vault, abi: circle.vaultAbi, functionName: 'activateRoundRecovery', args: [0n] } as never))
     check(Number(await publicClient.readContract({ address: circle.vault, abi: circle.vaultAbi, functionName: 'status' } as never)) === 5, 'underfunded recovery must terminate the circle')
     results.underfundedRecovery = { eligible: true, contributionDeadlineRejected: true, refunds: 0 }
@@ -164,10 +223,10 @@ async function main() {
     lastRecoveryVault = circle.vault
     await fundCircle(publicClient, wallets, members, circle.vault, circle.vaultAbi)
     const proposalId = await propose(publicClient, owner, circle.vault, circle.vaultAbi)
-    await advance(publicClient, 301)
+    await advance(publicClient, 301, 'expired-proposal deadline')
     await expectRevert(() => wallets[5].writeContract({ address: circle.vault, abi: circle.vaultAbi, functionName: 'executePayout', args: [proposalId] } as never), 'expired payout proposal')
     await wait(publicClient, await wallets[5].writeContract({ address: circle.vault, abi: circle.vaultAbi, functionName: 'expireProposal', args: [proposalId] } as never))
-    await advance(publicClient, 1_200 + 259_201)
+    await advance(publicClient, 1_200 + 259_201, 'expired-proposal recovery eligibility')
     await wait(publicClient, await wallets[5].writeContract({ address: circle.vault, abi: circle.vaultAbi, functionName: 'activateRoundRecovery', args: [0n] } as never))
     await refundAll(publicClient, wallets, circle.vault, circle.vaultAbi, members)
     results.expiredProposal = { executeRejected: true, explicitlyExpired: true, refunds: 5_000_000 }
@@ -180,7 +239,7 @@ async function main() {
     await fundCircle(publicClient, wallets, members, circle.vault, circle.vaultAbi)
     const proposalId = await propose(publicClient, owner, circle.vault, circle.vaultAbi)
     await expectRevert(() => wallets[5].writeContract({ address: circle.vault, abi: circle.vaultAbi, functionName: 'executePayout', args: [proposalId] } as never), 'missing payout quorum')
-    await advance(publicClient, 1_200 + 259_201)
+    await advance(publicClient, 1_200 + 259_201, 'quorum-failure recovery eligibility')
     await wait(publicClient, await wallets[5].writeContract({ address: circle.vault, abi: circle.vaultAbi, functionName: 'activateRoundRecovery', args: [0n] } as never))
     await refundAll(publicClient, wallets, circle.vault, circle.vaultAbi, members)
     await expectRevert(() => wallets[0].writeContract({ address: circle.vault, abi: circle.vaultAbi, functionName: 'refundContribution', args: [0n] } as never), 'duplicate refund')
@@ -193,7 +252,7 @@ async function main() {
     lastRecoveryVault = circle.vault
     await fundCircle(publicClient, wallets, members, circle.vault, circle.vaultAbi)
     await pause(publicClient, wallets, circle.policy, policyAbi, circle.vaultAbi, circle.vault, members)
-    await advance(publicClient, 1_200 + 259_201)
+    await advance(publicClient, 1_200 + 259_201, 'paused-recovery eligibility')
     await wait(publicClient, await wallets[5].writeContract({ address: circle.vault, abi: circle.vaultAbi, functionName: 'activateRoundRecovery', args: [0n] } as never))
     await refundAll(publicClient, wallets, circle.vault, circle.vaultAbi, members)
     results.pausedRecovery = { paused: true, recoveryActivated: true, refundsAvailable: true }
@@ -234,6 +293,7 @@ async function main() {
     factory,
     accounting: { nativeDecimals: 18, tokenDecimals: 6, nativeScale: NATIVE_SCALE.toString(), nativeUsdcFixture: true, gasPaidNative: gasPaidNative.toString(), noDoubleCounting: 'native and ERC20 views reconciled as one shared balance; gas recorded separately' },
     scenarios: results,
+    timestampEvidence,
     indexed: { status: indexed.status, recoveryVault: lastRecoveryVault, events: recoveryEvents.length, recovery: true, refunds: 5 },
   }, null, 2))
 }
