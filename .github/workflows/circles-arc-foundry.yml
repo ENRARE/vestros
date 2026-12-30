@@ -22,7 +22,7 @@ permissions:
 
 jobs:
   arc-gate:
-    if: github.ref == 'refs/heads/circles-phase2d-factory-size-remediation'
+    if: ${{ github.ref == 'refs/heads/circles-phase2d-factory-size-remediation' }}
     name: Arc Foundry ${{ matrix.gate }}
     runs-on: ubuntu-24.04
     timeout-minutes: 60
@@ -136,14 +136,14 @@ jobs:
           ' | tee evidence/release-manifest.log
 
       - name: Run V2 contract and security gate
-        if: matrix.gate == 'v2-security'
+        if: ${{ matrix.gate == 'v2-security' }}
         shell: bash
         run: |
           set -euo pipefail
           arc-forge test --network arc --block-coinbase "$ARC_BLOCK_COINBASE" --match-path contracts/test/CircleFactoryV2Experimental.t.sol 2>&1 | tee evidence/arc-forge-v2-test.log
 
       - name: Run minimal Arc invariant reproducer
-        if: matrix.gate == 'invariant-compatibility'
+        if: ${{ matrix.gate == 'invariant-compatibility' }}
         shell: bash
         run: |
           set +e
@@ -170,7 +170,7 @@ jobs:
           fi
 
       - name: Run mandatory Arc invariants
-        if: matrix.gate == 'invariant-compatibility'
+        if: ${{ matrix.gate == 'invariant-compatibility' }}
         shell: bash
         run: |
           set +e
@@ -181,7 +181,7 @@ jobs:
           exit "$status"
 
       - name: Start disposable Arc Anvil and verify runtime identity
-        if: matrix.gate == 'native-accounting' || matrix.gate == 'recovery-refunds' || matrix.gate == 'lifecycle-indexing-api'
+        if: ${{ matrix.gate == 'native-accounting' || matrix.gate == 'recovery-refunds' || matrix.gate == 'lifecycle-indexing-api' }}
         shell: bash
         run: |
           set -euo pipefail
@@ -212,7 +212,7 @@ jobs:
           test "$(jq 'length' <<< "$accounts")" -ge 6
 
       - name: Execute independent Arc-native accounting fixture
-        if: matrix.gate == 'native-accounting'
+        if: ${{ matrix.gate == 'native-accounting' }}
         shell: bash
         run: |
           set -o pipefail
@@ -224,7 +224,7 @@ jobs:
           exit "$status"
 
       - name: Execute independent Arc recovery and refund fixture
-        if: matrix.gate == 'recovery-refunds'
+        if: ${{ matrix.gate == 'recovery-refunds' }}
         shell: bash
         run: |
           set -o pipefail
@@ -236,7 +236,7 @@ jobs:
           exit "$status"
 
       - name: Execute lifecycle, event indexing, restart, reorg, and API fixture
-        if: matrix.gate == 'lifecycle-indexing-api'
+        if: ${{ matrix.gate == 'lifecycle-indexing-api' }}
         shell: bash
         run: |
           set -o pipefail
@@ -248,7 +248,7 @@ jobs:
           exit "$status"
 
       - name: Stop disposable Arc Anvil
-        if: always() && (matrix.gate == 'native-accounting' || matrix.gate == 'recovery-refunds' || matrix.gate == 'lifecycle-indexing-api')
+        if: ${{ always() && (matrix.gate == 'native-accounting' || matrix.gate == 'recovery-refunds' || matrix.gate == 'lifecycle-indexing-api') }}
         shell: bash
         run: |
           if [ -f "$RUNNER_TEMP/arc-anvil.pid" ]; then
@@ -256,7 +256,7 @@ jobs:
           fi
 
       - name: Upload Arc evidence
-        if: always()
+        if: ${{ always() }}
         uses: actions/upload-artifact@v4
         with:
           name: circles-arc-foundry-${{ matrix.gate }}-${{ github.run_id }}
