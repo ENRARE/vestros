@@ -38,7 +38,7 @@ jobs:
           - lifecycle-indexing-api
 
     concurrency:
-      group: circles-arc-foundry-${{ github.run_id }}
+      group: circles-arc-foundry-${{ github.ref }}-${{ matrix.gate }}
       cancel-in-progress: true
 
     env:
